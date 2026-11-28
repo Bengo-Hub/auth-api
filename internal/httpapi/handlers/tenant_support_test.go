@@ -105,3 +105,29 @@ func TestSupportIsPublicMetadata(t *testing.T) {
 		t.Fatal("support must stay in the public metadata")
 	}
 }
+
+// A business types its support number the way Kenyans write it (owner, 28 November 2026): with
+// +254, 254, 07 or 01, or just the nine digits, with spaces; a +254 18x line once failed the strict
+// range check. All are stored in E.164.
+func TestNormalizeSupportPhoneForms(t *testing.T) {
+	for in, want := range map[string]string{
+		"+254 185 368393":    "+254185368393",
+		"0185 368 393":       "+254185368393",
+		"185368393":          "+254185368393",
+		"254185368393":       "+254185368393",
+		"0712-345-678":       "+254712345678",
+		"(+254) 712 345 678": "+254712345678",
+		"00254712345678":     "+254712345678",
+		"+44 7911 123456":    "+447911123456",
+	} {
+		got, err := normalizeSupportPhone(in)
+		if err != nil || got != want {
+			t.Errorf("%q: %q %v, want %q", in, got, err, want)
+		}
+	}
+	for _, bad := range []string{"12345", "+254 12", "phone", "+2541853683931234"} {
+		if got, err := normalizeSupportPhone(bad); err == nil {
+			t.Errorf("%q accepted as %q", bad, got)
+		}
+	}
+}

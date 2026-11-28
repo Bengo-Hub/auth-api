@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"net/mail"
 	"strings"
+
+	"github.com/nyaruka/phonenumbers"
 )
 
 // MetadataKeySupport is the tenant metadata key holding the tenant's support contact (support
@@ -75,7 +77,7 @@ func normalizeTenantSupport(submitted any) (map[string]any, error) {
 		if raw == "" {
 			continue
 		}
-		p, err := normalizeLookupPhone(raw)
+		p, err := normalizeSupportPhone(raw)
 		if err != nil {
 			return nil, fmt.Errorf("support.%s is not a valid phone number (use the international form, e.g. +254712345678)", field)
 		}
@@ -106,6 +108,29 @@ func tenantSupportPayload(meta map[string]any) map[string]any {
 
 // applyTenantSupportMetadata validates a submitted support value into metadata (the tenant update
 // merge): a valid value is stored, an empty one removes the key. The error is the 400 message.
+// normalizeSupportPhone writes a business's support number in E.164. It takes the international
+// form (+254 712 345 678), the local form (0712 345 678, 0110 ...) or the country code without the
+// plus (254712345678), with spaces, dashes or brackets. libphonenumber's strict range check lags new
+// operator ranges (a valid +254 18x line was refused on 28 November 2026), so a number of the right
+// length for its country is accepted here; sign-in keeps the strict check (validateAndNormalizePhone).
+func normalizeSupportPhone(raw string) (string, error) {
+	if p, err := normalizeLookupPhone(raw); err == nil {
+		return p, nil
+	}
+	cleaned := strings.NewReplacer(" ", "", "-", "", "(", "", ")", "", ".", "").Replace(strings.TrimSpace(raw))
+	if strings.HasPrefix(cleaned, "00") {
+		cleaned = "+" + cleaned[2:]
+	}
+	if !strings.HasPrefix(cleaned, "+") && !strings.HasPrefix(cleaned, "0") && len(cleaned) > 9 {
+		cleaned = "+" + cleaned // 254712345678
+	}
+	num, err := phonenumbers.Parse(cleaned, lookupDefaultRegion)
+	if err != nil || !phonenumbers.IsPossibleNumber(num) {
+		return "", fmt.Errorf("not a valid phone number")
+	}
+	return phonenumbers.Format(num, phonenumbers.E164), nil
+}
+
 func applyTenantSupportMetadata(metadata map[string]any, submitted any) error {
 	clean, err := normalizeTenantSupport(submitted)
 	if err != nil {
