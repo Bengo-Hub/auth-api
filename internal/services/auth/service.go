@@ -1047,7 +1047,16 @@ func (s *Service) Login(ctx context.Context, in LoginInput) (*AuthResult, error)
 		if primaryID := strings.TrimSpace(userEntity.PrimaryTenantID); primaryID != "" {
 			if primaryTenantUUID, parseErr := uuid.Parse(primaryID); parseErr == nil {
 				if t, getErr := s.GetTenant(ctx, primaryTenantUUID); getErr == nil {
-					if t.Status == "active" {
+					// A primary tenant the user is no longer a member of (moved to another
+					// organisation by an admin) is skipped, so the membership fallback below finds
+					// the right one and repairs primary_tenant_id. Before, sign-in answered "wrong
+					// email or password" with the right password (meta-review, 2026-11-30).
+					stillMember := s.isPlatformOwnerUser(ctx, userEntity.ID)
+					if !stillMember {
+						stillMember, _ = s.entClient.TenantMembership.Query().
+							Where(tenantmembership.UserID(userEntity.ID), tenantmembership.TenantID(t.ID)).Exist(ctx)
+					}
+					if t.Status == "active" && stillMember {
 						tenantEntity = t
 					} else if t.Status == TenantStatusPendingApproval {
 						sawPendingApproval = true

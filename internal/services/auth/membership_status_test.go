@@ -199,3 +199,22 @@ func TestRefreshTokenReuseRevokesSession(t *testing.T) {
 		t.Fatalf("session after stale reuse: %s, want revoked", got)
 	}
 }
+
+// A user moved to another organisation by an admin (membership removed from the primary tenant,
+// added to another) signs in with a password to the tenant they belong to, and primary_tenant_id
+// is repaired. Before, the stale primary answered "wrong email or password" (2026-11-30).
+func TestLoginSkipsAPrimaryTenantTheUserLeft(t *testing.T) {
+	w := newMFATestWorld(t)
+	ctx := context.Background()
+	u, _ := w.member(t, w.plain, []string{"member"}, false)
+	w.client.TenantMembership.Delete().
+		Where(tenantmembership.UserID(u.ID), tenantmembership.TenantID(w.plain.ID)).ExecX(ctx)
+	w.client.TenantMembership.Create().SetUserID(u.ID).SetTenantID(w.hadia.ID).SetRoles([]string{"member"}).ExecX(ctx)
+	res, err := w.s.Login(ctx, LoginInput{Email: u.Email, Password: mfaTestPassword})
+	if err != nil || res == nil {
+		t.Fatalf("moved member signs in: %v", err)
+	}
+	if got := w.client.User.GetX(ctx, u.ID).PrimaryTenantID; got != w.hadia.ID.String() {
+		t.Fatalf("primary tenant %s, want %s", got, w.hadia.ID)
+	}
+}
