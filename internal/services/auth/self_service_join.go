@@ -7,6 +7,7 @@ import (
 
 	"github.com/bengobox/auth-api/internal/ent"
 	"github.com/bengobox/auth-api/internal/ent/oauthclient"
+	"github.com/bengobox/auth-api/internal/audit"
 	"github.com/bengobox/auth-api/internal/ent/tenantmembership"
 	"github.com/google/uuid"
 	"go.uber.org/zap"
@@ -130,6 +131,16 @@ func (s *Service) joinTenantWith(ctx context.Context, userEntity *ent.User, tena
 		zap.String("user_id", userEntity.ID.String()),
 		zap.String("tenant", tenantEntity.Slug),
 		zap.String("role", role))
+	// The tenant's admins see every automatic join in the audit log, so a role nobody assigned
+	// (a company account made "student" by the website's sign-in, 2026-11-30) is noticed.
+	if s.auditor != nil {
+		s.auditor.Record(ctx, audit.Entry{
+			UserID: &userEntity.ID, TenantID: &tenantEntity.ID,
+			Action: "auth.member.self_joined", Resource: "membership", ResourceID: userEntity.ID.String(),
+			Context: map[string]any{"role": role, "method": method, "email": userEntity.Email,
+				"platform_tenant": tenantEntity.Slug == platformTenantSlug},
+		})
+	}
 	s.publishEvent(ctx, tenantEntity.ID, "auth.user", userEntity.ID, "created", map[string]any{
 		"user_id":        userEntity.ID.String(),
 		"email":          userEntity.Email,
