@@ -30,7 +30,71 @@ var (
 	ErrSocialIdentityNotFound = errors.New("sign-in method not found")
 	// ErrLastSignInMethod: unlinking would leave the account with no way to sign in.
 	ErrLastSignInMethod = errors.New("this is your only way to sign in: set a password or link another account first")
+	// ErrSocialAccountNotLinked: a provider that proves no email (TikTok) signed in with an account
+	// nobody has linked, and the organisation does not take new accounts. Without an email there is
+	// nothing to match, so the person signs in another way and links the provider. It also matches
+	// ErrTenantMembershipRequired.
+	ErrSocialAccountNotLinked = errors.New("this sign-in account is not linked to a Codevertex account yet")
 )
+
+// socialProviderNames are the provider names people read in messages.
+var socialProviderNames = map[string]string{
+	googleProviderName: "Google", githubProviderName: "GitHub", microsoftProviderName: "Microsoft", tiktokProviderName: "TikTok",
+}
+
+func socialProviderName(provider string) string {
+	if n, ok := socialProviderNames[provider]; ok {
+		return n
+	}
+	return provider
+}
+
+// socialNotLinkedError is ErrSocialAccountNotLinked naming the provider.
+type socialNotLinkedError struct{ provider string }
+
+func (e *socialNotLinkedError) Error() string {
+	n := socialProviderName(e.provider)
+	return fmt.Sprintf("this %s account is not linked to a Codevertex account yet: %s shares no email, so sign in with your email or Google, then link %s", n, n, n)
+}
+
+func (e *socialNotLinkedError) Is(target error) bool {
+	return target == ErrSocialAccountNotLinked || target == ErrTenantMembershipRequired
+}
+
+// linkedElsewhereError is ErrSocialIdentityLinkedElsewhere for the link flow, with a masked hint of
+// the account that already uses the provider account. The person proved they control the provider
+// account, which already signs in to that account, so the hint reveals nothing they could not reach.
+type linkedElsewhereError struct {
+	provider string
+	hint     string
+}
+
+func (e *linkedElsewhereError) Error() string {
+	n := socialProviderName(e.provider)
+	other := "another Codevertex account"
+	if e.hint != "" {
+		other = "another Codevertex account (" + e.hint + ")"
+	}
+	return fmt.Sprintf("this %s account already signs in to %s: sign in to that account, unlink %s under Sign-in methods, then link it here", n, other, n)
+}
+
+func (e *linkedElsewhereError) Is(target error) bool {
+	return target == ErrSocialIdentityLinkedElsewhere
+}
+
+// maskEmail keeps the first and last letter of the address's name part ("t***0@gmail.com"). A
+// placeholder address (an account made by TikTok or a phone) gives no hint.
+func maskEmail(email string) string {
+	at := strings.LastIndex(email, "@")
+	if at < 1 || IsPlaceholderEmail(email) {
+		return ""
+	}
+	name, domain := email[:at], email[at:]
+	if len(name) <= 2 {
+		return name[:1] + "***" + domain
+	}
+	return name[:1] + "***" + name[len(name)-1:] + domain
+}
 
 // SocialLinkError marks a failure of the link flow, so the callback returns the person to Account
 // settings instead of the sign-in page.
@@ -164,6 +228,11 @@ func (s *Service) createSocialUser(ctx context.Context, tenantEntity *ent.Tenant
 	}
 	if err := s.ensureMembership(ctx, userEntity, tenantEntity, joinRole); err != nil {
 		s.removeRefusedSignup(ctx, userEntity)
+		if errors.Is(err, ErrTenantMembershipRequired) && !sp.EmailTrusted {
+			// No proven email to match an existing account with: the person most likely has one and
+			// needs to link this provider to it (TikTok never shares an email).
+			return nil, &socialNotLinkedError{provider: sp.Provider}
+		}
 		return nil, err
 	}
 	if err := s.createIdentity(ctx, userEntity.ID, sp); err != nil {
@@ -264,7 +333,11 @@ func (s *Service) linkSocialIdentity(ctx context.Context, userID uuid.UUID, sp *
 	case err == nil && identity.UserID != userID:
 		s.auditSecurityEvent(ctx, userEntity, nil, "auth.identity.link_refused",
 			map[string]any{"provider": sp.Provider, "reason": "linked_to_another_user"}, ip, ua)
-		return ErrSocialIdentityLinkedElsewhere
+		hint := ""
+		if owner, oErr := s.entClient.User.Get(ctx, identity.UserID); oErr == nil {
+			hint = maskEmail(owner.Email)
+		}
+		return &linkedElsewhereError{provider: sp.Provider, hint: hint}
 	case err == nil:
 		return s.updateIdentity(ctx, identity.ID, sp)
 	case !ent.IsNotFound(err):

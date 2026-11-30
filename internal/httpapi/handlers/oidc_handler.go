@@ -117,11 +117,22 @@ func NewOIDCHandlerWithRolesPermissions(cfg *config.Config, svc *oidc.Service, a
 	return h
 }
 
+// mfaRedirectReason is the sign-in page's reason for a step-up: mfa_required when the account has
+// an authenticator the session never proved (sign in again and enter the code), mfa_setup when it
+// has none yet (set one up first: asking for a code it cannot have was a dead end, and a social
+// sign-in that landed in a tenant without the rule looped back here every time).
+func mfaRedirectReason(step auth.OIDCStepUp) string {
+	if step == auth.OIDCStepUpEnroll {
+		return "mfa_setup"
+	}
+	return "mfa_required"
+}
+
 // redirectForMFA sends a person whose session did not prove the second factor the tenant's
 // policy asks for back to sign-in, keeping this authorize request as return_to. The sign-in then
 // asks for the authenticator code, or opens the authenticator setup when there is none. A silent
 // probe (prompt=none) gets interaction_required at the client instead.
-func (h *OIDCHandler) redirectForMFA(w http.ResponseWriter, r *http.Request, client *ent.OAuthClient, redirectURI, tenant string) {
+func (h *OIDCHandler) redirectForMFA(w http.ResponseWriter, r *http.Request, client *ent.OAuthClient, redirectURI, tenant string, step auth.OIDCStepUp) {
 	if r.URL.Query().Get("prompt") == "none" {
 		u, err := url.Parse(redirectURI)
 		if err != nil || !h.oidc.ValidateRedirect(client, redirectURI) {
@@ -143,7 +154,7 @@ func (h *OIDCHandler) redirectForMFA(w http.ResponseWriter, r *http.Request, cli
 	if tenant != "" {
 		uq.Set("tenant", tenant)
 	}
-	uq.Set("reason", "mfa_required")
+	uq.Set("reason", mfaRedirectReason(step))
 	u.RawQuery = uq.Encode()
 	http.Redirect(w, r, u.String(), http.StatusFound)
 }
@@ -327,7 +338,7 @@ func (h *OIDCHandler) Authorize(w http.ResponseWriter, r *http.Request) {
 	// code exchange checks again, so a code minted before a policy change is refused there too.
 	if h.mfa != nil {
 		if step := h.mfa.OIDCStepUpForSlug(r.Context(), parseUUID(claims.Subject), tenantFromURL, claims.AMR); step != auth.OIDCStepUpNone {
-			h.redirectForMFA(w, r, client, redirectURI, tenantFromURL)
+			h.redirectForMFA(w, r, client, redirectURI, tenantFromURL, step)
 			return
 		}
 	}

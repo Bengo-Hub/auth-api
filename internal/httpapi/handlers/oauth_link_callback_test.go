@@ -12,6 +12,17 @@ import (
 	"github.com/bengobox/auth-api/internal/services/auth"
 )
 
+// A covered member without an authenticator is sent to set one up, not asked for a code it
+// cannot have (TikTok sign-in from MarketFlow looped on "asks for an authenticator code").
+func TestMFARedirectReason(t *testing.T) {
+	if got := mfaRedirectReason(auth.OIDCStepUpEnroll); got != "mfa_setup" {
+		t.Fatalf("enroll: %q", got)
+	}
+	if got := mfaRedirectReason(auth.OIDCStepUpSignIn); got != "mfa_required" {
+		t.Fatalf("sign-in: %q", got)
+	}
+}
+
 // The callback sends a finished or failed link back to Account settings, never to the sign-in page,
 // and never sets a session cookie for it. A failed sign-in names the provider for the login hint.
 func TestOAuthCallbackLinkRedirects(t *testing.T) {
@@ -24,6 +35,8 @@ func TestOAuthCallbackLinkRedirects(t *testing.T) {
 		wantQS   string
 	}{
 		{"linked", &auth.AuthResult{LinkedProvider: "google"}, nil, signInMethodsPath, "linked=google"},
+		// A link started on the way into an app carries that app on, for settings to continue to.
+		{"linked on the way in", &auth.AuthResult{LinkedProvider: "tiktok", ReturnTo: "https://sso.codevertexafrica.com/api/v1/authorize?client_id=marketflow-ui"}, nil, signInMethodsPath, "return_to=https%3A%2F%2Fsso.codevertexafrica.com"},
 		{"link conflict", nil, &auth.SocialLinkError{Provider: "google", Err: auth.ErrSocialIdentityLinkedElsewhere}, signInMethodsPath, "link_error="},
 		{"sign-in refused", nil, auth.ErrTenantMembershipRequired, "/login?", "oauth_provider=google"},
 	}

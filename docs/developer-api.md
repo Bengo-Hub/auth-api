@@ -110,6 +110,15 @@ After setting up the authenticator the person signs out and signs in again, now 
 and gets a normal token with `mfa` in `amr`. Refreshing an enrolment-only session keeps it
 enrolment-only.
 
+`GET /authorize` applies the policy of the tenant the app asks for (or the person's primary
+tenant), checking every membership. A session without `mfa` that the policy covers goes back to
+the accounts sign-in page with `reason=mfa_required` when the account has an authenticator (sign
+in again with the code) and `reason=mfa_setup` when it has none (auth-ui opens the authenticator
+setup at once for a signed-in person). A social sign-in with no tenant named lands in the
+fallback tenant (`codevertex-demo`), whose sessions are never covered, so before 2026-11-30 a
+covered person without an authenticator who signed in to MarketFlow with TikTok or Google was told
+to "sign in again" for a code they did not have, and looped.
+
 ### Who is covered
 
 The policy is `{"required_roles": [...], "all_accounts": bool}`. A member is covered when any of

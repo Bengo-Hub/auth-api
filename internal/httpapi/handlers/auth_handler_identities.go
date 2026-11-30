@@ -1,7 +1,9 @@
 package handlers
 
 import (
+	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 
 	authmiddleware "github.com/bengobox/auth-api/internal/httpapi/middleware"
@@ -74,10 +76,19 @@ func (h *AuthHandler) LinkMyIdentity(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// Optional {"return_to": "..."}: where to go once the provider is linked (the app the person
+	// was signing in to). StartSocialLink keeps it only when it is a trusted address.
+	var body struct {
+		ReturnTo string `json:"return_to"`
+	}
+	if r.Body != nil && r.ContentLength != 0 {
+		_ = json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&body)
+	}
 	authURL, err := h.service.StartSocialLink(r.Context(), chi.URLParam(r, "provider"), userID, auth.OAuthStartInput{
 		Origin:    r.Header.Get("Origin"),
 		IPAddress: clientIP(r),
 		UserAgent: userAgent(r),
+		ReturnTo:  body.ReturnTo,
 	})
 	if err != nil {
 		h.handleError(w, r, err)

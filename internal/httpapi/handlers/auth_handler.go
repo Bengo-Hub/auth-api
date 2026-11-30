@@ -646,7 +646,12 @@ func (h *AuthHandler) handleOAuthCallback(
 
 	// The link flow added the provider to the signed-in account: no new session, back to settings.
 	if result.LinkedProvider != "" {
-		http.Redirect(w, r, frontendBase+signInMethodsPath+"&linked="+url.QueryEscape(result.LinkedProvider), http.StatusFound)
+		target := frontendBase + signInMethodsPath + "&linked=" + url.QueryEscape(result.LinkedProvider)
+		if result.ReturnTo != "" {
+			// The link was started on the way into an app: settings confirms it, then goes on there.
+			target += "&return_to=" + url.QueryEscape(result.ReturnTo)
+		}
+		http.Redirect(w, r, target, http.StatusFound)
 		return
 	}
 

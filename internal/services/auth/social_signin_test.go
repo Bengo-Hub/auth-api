@@ -302,6 +302,10 @@ func TestSocialLinkFlow(t *testing.T) {
 		if !errors.As(err, &le) || !errors.Is(err, ErrSocialIdentityLinkedElsewhere) {
 			t.Fatalf("err = %v", err)
 		}
+		// The refusal names the account that has it, masked, so the person knows where to unlink.
+		if want := maskEmail(owner.Email); want == "" || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), owner.Email) {
+			t.Fatalf("err = %q, want the masked owner %q", err.Error(), want)
+		}
 		ident, _ := f.client.UserIdentity.Query().Where(useridentity.ProviderEQ(googleProviderName), useridentity.ProviderSubjectEQ(googleSub)).Only(ctx)
 		if ident.UserID != owner.ID {
 			t.Fatal("identity moved to another account")

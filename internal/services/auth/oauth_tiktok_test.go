@@ -104,6 +104,10 @@ func TestTikTokSignIn(t *testing.T) {
 		if !errors.Is(err, ErrTenantMembershipRequired) {
 			t.Fatalf("err = %v", err)
 		}
+		// TikTok shares no email, so the refusal says to link it instead of "no access".
+		if !errors.Is(err, ErrSocialAccountNotLinked) || !strings.Contains(err.Error(), "link TikTok") {
+			t.Fatalf("err = %v, want the not-linked hint", err)
+		}
 		if n, _ := client.User.Query().Where(user.EmailEQ(TikTokPlaceholderEmail(openID))).Count(ctx); n != 0 {
 			t.Fatalf("refused sign-up left %d account(s)", n)
 		}
