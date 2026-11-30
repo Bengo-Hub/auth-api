@@ -62,6 +62,12 @@ var Revisions = []Revision{
 		After:    "2",
 		Summary:  "Google Ads: conversions are sent through Google's Data Manager API, for qualified leads, bookings and sales, with the click identifier, time, value, currency, conversion and a reference number. No names, emails or phone numbers.",
 	},
+	{
+		Document: Document{DocType: "PRIVACY_POLICY", Title: "Privacy Policy", File: "privacy-policy-v4.html"},
+		Version:  "4",
+		After:    "3",
+		Summary:  "Google data, for Google's verification: every Google scope MarketFlow asks for is named with the feature that uses it (Calendar free/busy and events, YouTube upload and force-ssl for playlists and managing posted videos, Google Ads and Data Manager); Google Ads covers creating and managing the business's campaigns; Limited Use now also states no generalised AI or ML training, no databases of people and no data brokers.",
+	},
 }
 
 // HTML returns the document's body.
