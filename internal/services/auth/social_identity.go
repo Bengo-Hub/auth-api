@@ -50,11 +50,20 @@ func socialProviderName(provider string) string {
 }
 
 // socialNotLinkedError is ErrSocialAccountNotLinked naming the provider.
-type socialNotLinkedError struct{ provider string }
+type socialNotLinkedError struct {
+	provider string
+	// account is the provider account's display name ("Eng.T"), so a person signed in to another
+	// TikTok account in the browser sees which one tried (2026-11-30).
+	account string
+}
 
 func (e *socialNotLinkedError) Error() string {
 	n := socialProviderName(e.provider)
-	return fmt.Sprintf("this %s account is not linked to a Codevertex account yet: %s shares no email, so sign in with your email or Google, then link %s", n, n, n)
+	which := "this " + n + " account"
+	if a := strings.TrimSpace(e.account); a != "" {
+		which = "the " + n + " account \"" + a + "\""
+	}
+	return fmt.Sprintf("%s is not linked to a Codevertex account yet: %s shares no email, so sign in with your email or Google, then link %s (if you linked a different %s account, sign out of %s first)", which, n, n, n, n)
 }
 
 func (e *socialNotLinkedError) Is(target error) bool {
@@ -231,7 +240,7 @@ func (s *Service) createSocialUser(ctx context.Context, tenantEntity *ent.Tenant
 		if errors.Is(err, ErrTenantMembershipRequired) && !sp.EmailTrusted {
 			// No proven email to match an existing account with: the person most likely has one and
 			// needs to link this provider to it (TikTok never shares an email).
-			return nil, &socialNotLinkedError{provider: sp.Provider}
+			return nil, &socialNotLinkedError{provider: sp.Provider, account: sp.Name}
 		}
 		return nil, err
 	}
