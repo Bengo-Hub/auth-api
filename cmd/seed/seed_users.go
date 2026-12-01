@@ -648,6 +648,14 @@ func seedOAuthClients(ctx context.Context, client *ent.Client, tenantEntities []
 				"https://staging.hadiafrica.com/auth/callback",
 				"http://localhost:3030/auth/callback",
 			}},
+		// VexMail webmail: one host serves every tenant's mailboxes, so no per-tenant paths. Not in
+		// the use-case catalogue, so every tenant signs in. The mailbox is matched on the verified
+		// SSO email in mail-ui, never on a tenant slug.
+		{ID: "mail-ui", Name: "VexMail", ProductionHost: "webmail.codevertexafrica.com", Public: true,
+			RedirectURIs: []string{
+				"https://webmail.codevertexafrica.com/auth/callback",
+				"http://localhost:3000/auth/callback",
+			}},
 	}
 
 	// buildRedirects generates the full redirect URI list for a client.
