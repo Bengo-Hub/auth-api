@@ -5,11 +5,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"maps"
 	"regexp"
 	"strings"
 	"time"
 
 	networkingv1 "k8s.io/api/networking/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -63,22 +65,38 @@ func objectName(host string) string {
 	return "td-" + base + "-" + hex.EncodeToString(sum[:])[:8]
 }
 
-// ensureIngress creates or updates the domain's Ingress.
-func (c *cluster) ensureIngress(ctx context.Context, host string, t ServiceTarget) error {
+// ingressAnnotations are the annotations of a tenant domain's Ingress. An app with an affinity
+// cookie gets the same cookie affinity its main ingress has (devops-k8s commits 93d716a and
+// caca45aba), so a browser stays on one pod and one build through a rollout.
+func ingressAnnotations(host, issuer string, t ServiceTarget) map[string]string {
+	a := map[string]string{
+		"cert-manager.io/cluster-issuer":                 issuer,
+		"nginx.ingress.kubernetes.io/ssl-redirect":       "true",
+		"nginx.ingress.kubernetes.io/force-ssl-redirect": "true",
+		"codevertex.io/tenant-domain-host":               host,
+	}
+	if t.AffinityCookie != "" {
+		a["nginx.ingress.kubernetes.io/affinity"] = "cookie"
+		a["nginx.ingress.kubernetes.io/affinity-mode"] = "persistent"
+		a["nginx.ingress.kubernetes.io/session-cookie-name"] = t.AffinityCookie
+		a["nginx.ingress.kubernetes.io/session-cookie-max-age"] = "3600"
+		a["nginx.ingress.kubernetes.io/session-cookie-samesite"] = "Lax"
+		a["nginx.ingress.kubernetes.io/session-cookie-secure"] = "true"
+	}
+	return a
+}
+
+// buildIngress is the desired Ingress for a tenant domain.
+func buildIngress(host, issuer string, t ServiceTarget) *networkingv1.Ingress {
 	name := objectName(host)
 	pathType := networkingv1.PathTypePrefix
 	class := "nginx"
-	desired := &networkingv1.Ingress{
+	return &networkingv1.Ingress{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      name,
-			Namespace: t.Namespace,
-			Labels:    map[string]string{managedLabel: "true", "app.kubernetes.io/managed-by": "auth-api-domains"},
-			Annotations: map[string]string{
-				"cert-manager.io/cluster-issuer":                 c.issuer,
-				"nginx.ingress.kubernetes.io/ssl-redirect":       "true",
-				"nginx.ingress.kubernetes.io/force-ssl-redirect": "true",
-				"codevertex.io/tenant-domain-host":               host,
-			},
+			Name:        name,
+			Namespace:   t.Namespace,
+			Labels:      map[string]string{managedLabel: "true", "app.kubernetes.io/managed-by": "auth-api-domains"},
+			Annotations: ingressAnnotations(host, issuer, t),
 		},
 		Spec: networkingv1.IngressSpec{
 			IngressClassName: &class,
@@ -96,7 +114,23 @@ func (c *cluster) ensureIngress(ctx context.Context, host string, t ServiceTarge
 			}},
 		},
 	}
-	api := c.core.NetworkingV1().Ingresses(t.Namespace)
+}
+
+// ensureIngress creates the domain's Ingress, or updates it when it differs from the desired one
+// (an unchanged Ingress is left alone, so a sweep over every domain writes nothing).
+func (c *cluster) ensureIngress(ctx context.Context, host string, t ServiceTarget) error {
+	return applyIngress(ctx, c.core.NetworkingV1().Ingresses(t.Namespace), buildIngress(host, c.issuer, t))
+}
+
+// ingressStore is the part of the typed Ingress client applyIngress uses.
+type ingressStore interface {
+	Get(ctx context.Context, name string, opts metav1.GetOptions) (*networkingv1.Ingress, error)
+	Create(ctx context.Context, ing *networkingv1.Ingress, opts metav1.CreateOptions) (*networkingv1.Ingress, error)
+	Update(ctx context.Context, ing *networkingv1.Ingress, opts metav1.UpdateOptions) (*networkingv1.Ingress, error)
+}
+
+func applyIngress(ctx context.Context, api ingressStore, desired *networkingv1.Ingress) error {
+	name, namespace := desired.Name, desired.Namespace
 	current, err := api.Get(ctx, name, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
 		_, err = api.Create(ctx, desired, metav1.CreateOptions{})
@@ -106,7 +140,11 @@ func (c *cluster) ensureIngress(ctx context.Context, host string, t ServiceTarge
 		return err
 	}
 	if current.Labels[managedLabel] != "true" {
-		return fmt.Errorf("ingress %s/%s exists and is not managed by tenant domains", t.Namespace, name)
+		return fmt.Errorf("ingress %s/%s exists and is not managed by tenant domains", namespace, name)
+	}
+	if maps.Equal(current.Labels, desired.Labels) && maps.Equal(current.Annotations, desired.Annotations) &&
+		equality.Semantic.DeepEqual(current.Spec, desired.Spec) {
+		return nil
 	}
 	desired.ResourceVersion = current.ResourceVersion
 	_, err = api.Update(ctx, desired, metav1.UpdateOptions{})

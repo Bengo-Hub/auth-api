@@ -113,6 +113,10 @@ type Service struct {
 	grace  time.Duration
 	notify DowngradeNotifier
 
+	// One bounded sweep of active domains' ingresses per process (ingress_sweep.go).
+	sweepMu sync.Mutex
+	sweep   retryGate
+
 	cacheMu sync.Mutex
 	cache   map[string]cachedResolution
 	hostsAt time.Time
@@ -310,6 +314,7 @@ func (s *Service) Reconcile(ctx context.Context) error {
 	for _, r := range rows {
 		s.step(ctx, r)
 	}
+	s.sweepActiveIngresses(ctx, time.Now())
 	return nil
 }
 
