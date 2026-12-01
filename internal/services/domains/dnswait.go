@@ -106,6 +106,28 @@ func (s *Service) SetCNAMETarget(host string) {
 	s.cnameTarget = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
 }
 
+// cnameTargetTTL is how long the answer of cnameTargetReady is kept.
+const cnameTargetTTL = 10 * time.Minute
+
+// cnameTargetReady reports whether the CNAME target resolves to the origin, so a tenant is never
+// told to point at a name that does not exist yet (the A record is shown until it does). The
+// answer is cached for cnameTargetTTL; a test can preset it with targetOK.
+func (s *Service) cnameTargetReady() bool {
+	s.cacheMu.Lock()
+	if s.targetOK != nil && time.Since(s.targetAt) < cnameTargetTTL {
+		ok := *s.targetOK
+		s.cacheMu.Unlock()
+		return ok
+	}
+	s.cacheMu.Unlock()
+	// The lookup runs outside the lock so host resolution is never held up by it.
+	ok := s.originIP == "" || s.resolvesTo(s.cnameTarget, s.originIP)
+	s.cacheMu.Lock()
+	s.targetOK, s.targetAt = &ok, time.Now()
+	s.cacheMu.Unlock()
+	return ok
+}
+
 // isApex reports whether host is a registrable domain itself (example.co.ke), where DNS allows no
 // CNAME, so the record to add is an A record.
 func isApex(host string) bool {
@@ -116,7 +138,7 @@ func isApex(host string) bool {
 // dnsRecordFor is the record a tenant adds at their own DNS provider: a CNAME to the platform
 // target for a subdomain, an A record to the origin for an apex domain or without a target.
 func (s *Service) dnsRecordFor(host string) *DNSRecord {
-	if s.cnameTarget != "" && !isApex(host) {
+	if s.cnameTarget != "" && !isApex(host) && s.cnameTargetReady() {
 		return &DNSRecord{Type: "CNAME", Name: host, Value: s.cnameTarget}
 	}
 	if s.originIP == "" {

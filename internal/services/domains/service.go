@@ -120,6 +120,8 @@ type Service struct {
 	// DNS check schedule, CNAME target and add limits (dnswait.go).
 	dnsWait      DNSWait
 	cnameTarget  string
+	targetOK     *bool     // cached cnameTargetReady answer (guarded by cacheMu)
+	targetAt     time.Time // when targetOK was taken
 	maxPerTenant int
 	addLimiter   AddLimiter
 
@@ -449,11 +451,14 @@ func setOutcome(upd *ent.TenantDomainUpdateOne, status, msg string) *ent.TenantD
 }
 
 // pointsHere reports whether public DNS already resolves host to the platform origin.
-func (s *Service) pointsHere(host string) bool {
+func (s *Service) pointsHere(host string) bool { return s.resolvesTo(host, s.originIP) }
+
+// resolvesTo reports whether public DNS resolves host to ip (a CNAME chain included).
+func (s *Service) resolvesTo(host, ip string) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	addrs, err := net.DefaultResolver.LookupHost(ctx, host)
-	return err == nil && slices.Contains(addrs, s.originIP)
+	return err == nil && slices.Contains(addrs, ip)
 }
 
 // redirectURIs are the sign-in callbacks for a host: the root one, plus one per tenant slug when

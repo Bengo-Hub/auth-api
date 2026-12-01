@@ -80,6 +80,14 @@ func TestDNSRecordForUsesCNAMEOnSubdomainsOnly(t *testing.T) {
 		t.Fatalf("no target: %+v, want the A record", r)
 	}
 	s.SetCNAMETarget(" Domains.Platform.example. ")
+	// Target not resolving to the origin yet: still the A record.
+	notYet := false
+	s.targetOK, s.targetAt = &notYet, time.Now()
+	if r := s.dnsRecordFor("shop.example.co.ke"); r == nil || r.Type != "A" {
+		t.Fatalf("target not ready: %+v, want the A record", r)
+	}
+	ready := true
+	s.targetOK, s.targetAt = &ready, time.Now()
 	if r := s.dnsRecordFor("shop.example.co.ke"); r == nil || r.Type != "CNAME" || r.Value != "domains.platform.example" {
 		t.Fatalf("subdomain: %+v, want CNAME to the target", r)
 	}
