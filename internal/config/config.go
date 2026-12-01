@@ -64,6 +64,19 @@ type DomainsConfig struct {
 	// DowngradeGrace is how long a domain keeps working after the plan stops including it,
 	// before it is paused (owner, 2026-11-12: 14 days).
 	DowngradeGrace time.Duration `env:"DOMAINS_DOWNGRADE_GRACE" envDefault:"336h"`
+	// CNAMETarget is the DNS-only platform hostname a tenant's subdomain points at with a CNAME
+	// (devops-k8s zone file: "domains", never proxied, so HTTP-01 reaches the cluster). Apex
+	// domains still get the A record. Empty: A record for every domain.
+	CNAMETarget string `env:"DOMAINS_CNAME_TARGET"`
+	// MaxPerTenant caps a tenant's domains (0 = no cap); AddsPerDay caps additions per tenant and
+	// day, since each one orders a certificate on the platform's shared ACME account.
+	MaxPerTenant int `env:"DOMAINS_MAX_PER_TENANT" envDefault:"10"`
+	AddsPerDay   int `env:"DOMAINS_ADDS_PER_DAY" envDefault:"10"`
+	// DNS checks of a pending domain back off from DNSCheckBase to DNSCheckMax with its age and
+	// stop after DNSMaxWait (status dns_timeout; "Check again" still works).
+	DNSCheckBase time.Duration `env:"DOMAINS_DNS_CHECK_BASE" envDefault:"30s"`
+	DNSCheckMax  time.Duration `env:"DOMAINS_DNS_CHECK_MAX" envDefault:"1h"`
+	DNSMaxWait   time.Duration `env:"DOMAINS_DNS_MAX_WAIT" envDefault:"168h"`
 }
 
 // DevOpsConfig holds credentials for auth-api's platform-admin "Infrastructure Monitor" panel to

@@ -262,6 +262,11 @@ func New(ctx context.Context, cfg *config.Config, logger *zap.Logger) (*App, err
 			}
 		}()
 	}
+	// DNS check backoff, the CNAME target shown to tenants and the add limits (dnswait.go).
+	domainSvc.SetDNSWait(domains.DNSWait{Base: cfg.Domains.DNSCheckBase, Cap: cfg.Domains.DNSCheckMax,
+		MaxWait: cfg.Domains.DNSMaxWait, Jitter: 0.1})
+	domainSvc.SetCNAMETarget(cfg.Domains.CNAMETarget)
+	domainSvc.SetAddLimits(cfg.Domains.MaxPerTenant, DomainAddLimiter(redisClient, cfg.Redis.Namespace, cfg.Domains.AddsPerDay))
 	domainHandler := handlers.NewDomainHandler(domainSvc, adminHandler.CanManageTenant, logger)
 	authService.SetExtraTrustedHosts(domainSvc.ActiveHosts)
 	authHandler.SetExtraLogoutHosts(domainSvc.ActiveHosts)
@@ -649,6 +654,25 @@ func MemberPlanLookup(subClient *subscriptionclient.Client) access.EntitlementFu
 
 // DomainPlanLookup reads what the custom domain plan gate needs: whether the tenant is exempt
 // from gating (platform, demo) and its plan's feature codes. No subscription means no features.
+// DomainAddLimiter allows perDay domain additions per tenant and UTC day, counted in Redis (shared
+// by every replica). perDay <= 0 turns the limit off.
+func DomainAddLimiter(rdb redis.Cmdable, namespace string, perDay int) domains.AddLimiter {
+	if perDay <= 0 || rdb == nil {
+		return nil
+	}
+	return func(ctx context.Context, tenantID uuid.UUID) (bool, error) {
+		key := fmt.Sprintf("%s:domains:adds:%s:%s", namespace, tenantID, time.Now().UTC().Format("20060102"))
+		n, err := rdb.Incr(ctx, key).Result()
+		if err != nil {
+			return false, err
+		}
+		if n == 1 {
+			rdb.Expire(ctx, key, 25*time.Hour)
+		}
+		return n <= int64(perDay), nil
+	}
+}
+
 func DomainPlanLookup(subClient *subscriptionclient.Client) domains.PlanLookup {
 	return func(ctx context.Context, tenantID uuid.UUID) (domains.PlanInfo, error) {
 		entitled, err := subClient.GetEntitledServices(ctx, tenantID)

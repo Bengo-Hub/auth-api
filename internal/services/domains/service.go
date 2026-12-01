@@ -117,6 +117,12 @@ type Service struct {
 	sweepMu sync.Mutex
 	sweep   retryGate
 
+	// DNS check schedule, CNAME target and add limits (dnswait.go).
+	dnsWait      DNSWait
+	cnameTarget  string
+	maxPerTenant int
+	addLimiter   AddLimiter
+
 	cacheMu sync.Mutex
 	cache   map[string]cachedResolution
 	hostsAt time.Time
@@ -134,7 +140,7 @@ const resolveTTL = 60 * time.Second
 // stores domains, but the reconciler cannot connect them and says so.
 func New(client *ent.Client, log *zap.Logger, cfToken, originIP, issuer string) *Service {
 	s := &Service{ent: client, log: log.Named("domains"), originIP: strings.TrimSpace(originIP),
-		cf: newCloudflare(cfToken), cache: map[string]cachedResolution{}}
+		cf: newCloudflare(cfToken), cache: map[string]cachedResolution{}, dnsWait: DefaultDNSWait()}
 	if k, err := newCluster(issuer); err == nil {
 		s.k8s = k
 	} else {
@@ -151,8 +157,8 @@ func (s *Service) view(d *ent.TenantDomain) Domain {
 	v := Domain{ID: d.ID, TenantID: d.TenantID, Service: d.Service, ServiceName: t.Name, Hostname: d.Hostname,
 		Status: d.Status, DNSMode: d.DNSMode, LastError: d.LastError, CheckedAt: d.LastCheckedAt,
 		ActivatedAt: d.ActivatedAt, CreatedAt: d.CreatedAt, URL: "https://" + d.Hostname}
-	if d.DNSMode == "external" && s.originIP != "" && d.Status != StatusActive {
-		v.DNSRecord = &DNSRecord{Type: "A", Name: d.Hostname, Value: s.originIP}
+	if d.DNSMode == "external" && d.Status != StatusActive {
+		v.DNSRecord = s.dnsRecordFor(d.Hostname)
 	}
 	return v
 }
@@ -184,6 +190,15 @@ func (s *Service) Create(ctx context.Context, tenantID uuid.UUID, rawHost, servi
 		return Domain{}, ErrUnknownService
 	}
 	if err := s.CheckPlan(ctx, tenantID, service); err != nil {
+		return Domain{}, err
+	}
+	if taken, err := s.ent.TenantDomain.Query().Where(tenantdomain.Hostname(host)).Exist(ctx); err != nil {
+		return Domain{}, err
+	} else if taken {
+		// Checked before the limits so a duplicate does not use up the day's allowance.
+		return Domain{}, ErrHostTaken
+	}
+	if err := s.checkAddLimits(ctx, tenantID); err != nil {
 		return Domain{}, err
 	}
 	mode := "external"
@@ -311,7 +326,11 @@ func (s *Service) Reconcile(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	now := time.Now()
 	for _, r := range rows {
+		if !s.dnsCheckDue(r, now) {
+			continue // pending DNS is checked with backoff (dnswait.go)
+		}
 		s.step(ctx, r)
 	}
 	s.sweepActiveIngresses(ctx, time.Now())
@@ -350,16 +369,28 @@ func (s *Service) step(ctx context.Context, row *ent.TenantDomain) *ent.TenantDo
 		s.forget(row.Hostname)
 		return row
 
-	case StatusPendingDNS, StatusFailed:
+	case StatusPendingDNS, StatusFailed, StatusDNSTimeout:
+		// A pending domain past the wait stops being checked; "Check again" still tries once.
+		waiting := StatusPendingDNS
+		if row.Status == StatusDNSTimeout || (row.Status == StatusPendingDNS && s.dnsGivenUp(row, now)) {
+			waiting = StatusDNSTimeout
+		}
 		if row.DNSMode == "cloudflare" && s.cf != nil {
 			id, err := s.cf.upsertA(ctx, row.CfZoneID, row.Hostname, s.originIP)
 			if err != nil {
-				set(StatusPendingDNS, err.Error())
+				set(waiting, err.Error())
 				break
 			}
 			upd = upd.SetCfRecordID(id)
 		} else if !s.pointsHere(row.Hostname) {
-			set(StatusPendingDNS, fmt.Sprintf("waiting for %s to point at the platform (A record %s)", row.Hostname, s.originIP))
+			msg := fmt.Sprintf("waiting for %s to point at the platform", row.Hostname)
+			if rec := s.dnsRecordFor(row.Hostname); rec != nil {
+				msg += fmt.Sprintf(" (%s record %s)", rec.Type, rec.Value)
+			}
+			if waiting == StatusDNSTimeout {
+				msg = "stopped checking: " + msg + "; fix the record and press Check again"
+			}
+			set(waiting, msg)
 			break
 		}
 		if err := s.k8s.ensureIngress(ctx, row.Hostname, t); err != nil {

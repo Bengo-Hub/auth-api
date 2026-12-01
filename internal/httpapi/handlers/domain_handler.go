@@ -45,6 +45,12 @@ func (h *DomainHandler) fail(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusBadRequest, "invalid_domain", err.Error(), nil)
 	case errors.Is(err, domains.ErrHostTaken):
 		writeError(w, http.StatusConflict, "domain_taken", err.Error(), nil)
+	case errors.Is(err, domains.ErrTooManyDomains):
+		writeError(w, http.StatusConflict, "domain_limit", err.Error(), nil)
+	case errors.Is(err, domains.ErrAddRateLimited):
+		writeError(w, http.StatusTooManyRequests, "rate_limited", err.Error(), nil)
+	case errors.Is(err, domains.ErrAddLimitUnknown):
+		writeError(w, http.StatusServiceUnavailable, "domains_unavailable", err.Error(), nil)
 	case errors.Is(err, domains.ErrNotFound):
 		writeError(w, http.StatusNotFound, "not_found", err.Error(), nil)
 	case errors.Is(err, domains.ErrPlanRequired):
