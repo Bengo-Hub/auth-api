@@ -35,12 +35,13 @@ import (
 	"github.com/bengobox/auth-api/internal/ent/rolepermission"
 	"github.com/bengobox/auth-api/internal/ent/tenant"
 	"github.com/bengobox/auth-api/internal/ent/tenantmembership"
+	"github.com/bengobox/auth-api/internal/platformowner"
 )
 
 // All is the service list meaning every service.
 const All = "*"
 
-const platformTenantSlug = "codevertex"
+const platformTenantSlug = platformowner.TenantSlug
 
 // adminRoles are the tenant admin roles: every entitled service, and no role needed per service.
 var adminRoles = map[string]bool{"superuser": true, "admin": true, "superusers": true}
@@ -81,10 +82,47 @@ type cachedPlan struct {
 	exp  time.Time
 }
 
-// roleInfo is what auth knows about a role: its scope and the services its permissions cover.
+// roleInfo is what auth knows about a role: its scope and the services its permissions cover,
+// plus the catalogue details the role grant rules need (name, description, every permission code).
 type roleInfo struct {
 	scope    string
 	services map[string]bool
+	// inCatalogue is false for a role that only has RolePermission rows and no Role row.
+	inCatalogue bool
+	name        string
+	description string
+	// perms are the role's permission codes, auth.* included, sorted.
+	perms []string
+}
+
+// RoleDef is one role of auth's catalogue: what an admin may grant and what it carries.
+type RoleDef struct {
+	Code        string
+	Name        string
+	Description string
+	Scope       string
+	// Permissions are the role's permission codes, sorted. Shared with the cache: read only.
+	Permissions []string
+}
+
+// Roles returns every role in auth's catalogue (a Role row), keyed by code, from the catalogue
+// cached for a minute, so a whole list of roles costs no query per role.
+func (r *Resolver) Roles(ctx context.Context) (map[string]RoleDef, error) {
+	if r == nil {
+		return nil, fmt.Errorf("access resolver not configured")
+	}
+	infos, err := r.roleInfos(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]RoleDef, len(infos))
+	for code, info := range infos {
+		if !info.inCatalogue {
+			continue
+		}
+		out[code] = RoleDef{Code: code, Name: info.name, Description: info.description, Scope: info.scope, Permissions: info.perms}
+	}
+	return out, nil
 }
 
 // New returns a resolver. entitlement may be nil (subscriptions disabled): every tenant is then
@@ -346,8 +384,9 @@ func exemptTenant(t *ent.Tenant) bool {
 	return false
 }
 
-// platformAdmins lists the users holding an admin-tier role (superuser, admin) in the platform
-// tenant, the rule Service.IsPlatformOwner uses, cached for a minute.
+// platformAdmins lists the platform owners: active members of the platform tenant holding a
+// platform owner role (platformowner.HasRole), the rule Service.IsPlatformOwner uses, cached for a
+// minute.
 func (r *Resolver) platformAdmins(ctx context.Context) (map[uuid.UUID]bool, error) {
 	now := r.nowFunc()
 	r.mu.Lock()
@@ -357,7 +396,10 @@ func (r *Resolver) platformAdmins(ctx context.Context) (map[uuid.UUID]bool, erro
 	}
 	r.mu.Unlock()
 	ms, err := r.client.TenantMembership.Query().
-		Where(tenantmembership.HasTenantWith(tenant.SlugEQ(platformTenantSlug))).
+		Where(
+			tenantmembership.HasTenantWith(tenant.SlugEQ(platformTenantSlug)),
+			tenantmembership.StatusEQ("active"),
+		).
 		Select(tenantmembership.FieldUserID, tenantmembership.FieldRoles).
 		All(ctx)
 	if err != nil {
@@ -365,10 +407,8 @@ func (r *Resolver) platformAdmins(ctx context.Context) (map[uuid.UUID]bool, erro
 	}
 	out := make(map[uuid.UUID]bool, len(ms))
 	for _, m := range ms {
-		for _, role := range m.Roles {
-			if role == "superuser" || role == "admin" {
-				out[m.UserID] = true
-			}
+		if platformowner.HasRole(m.Roles) {
+			out[m.UserID] = true
 		}
 	}
 	r.mu.Lock()
@@ -387,13 +427,15 @@ func (r *Resolver) roleInfos(ctx context.Context) (map[string]roleInfo, error) {
 	}
 	r.mu.Unlock()
 
-	rs, err := r.client.Role.Query().Select(role.FieldRoleCode, role.FieldScope).All(ctx)
+	rs, err := r.client.Role.Query().
+		Select(role.FieldRoleCode, role.FieldScope, role.FieldName, role.FieldDescription).All(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("load roles: %w", err)
 	}
 	out := make(map[string]roleInfo, len(rs))
 	for _, ro := range rs {
-		out[ro.RoleCode] = roleInfo{scope: strings.TrimSpace(ro.Scope), services: map[string]bool{}}
+		out[ro.RoleCode] = roleInfo{scope: strings.TrimSpace(ro.Scope), services: map[string]bool{},
+			inCatalogue: true, name: ro.Name, description: ro.Description}
 	}
 	rps, err := r.client.RolePermission.Query().WithPermission(func(q *ent.PermissionQuery) {
 		q.Select(permission.FieldCode)
@@ -405,16 +447,28 @@ func (r *Resolver) roleInfos(ctx context.Context) (map[string]roleInfo, error) {
 		if rp.Edges.Permission == nil {
 			continue
 		}
-		svc, _, _ := strings.Cut(rp.Edges.Permission.Code, ".")
-		if svc == "" || svc == "auth" {
-			continue // every role signs in; that says nothing about other services
-		}
+		code := rp.Edges.Permission.Code
+		svc, _, _ := strings.Cut(code, ".")
+		// every role signs in (auth.*); that says nothing about other services
+		otherService := svc != "" && svc != "auth"
 		info, ok := out[rp.RoleName]
 		if !ok {
+			if !otherService {
+				continue
+			}
 			info = roleInfo{services: map[string]bool{}}
-			out[rp.RoleName] = info
 		}
-		info.services[svc] = true
+		if info.inCatalogue {
+			info.perms = append(info.perms, code)
+		}
+		if otherService {
+			info.services[svc] = true
+		}
+		out[rp.RoleName] = info
+	}
+	for code, info := range out {
+		sort.Strings(info.perms)
+		out[code] = info
 	}
 	r.mu.Lock()
 	r.roles, r.rolesExp = out, now.Add(r.cacheTTL)

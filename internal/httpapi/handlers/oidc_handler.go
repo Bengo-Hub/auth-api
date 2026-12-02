@@ -12,6 +12,7 @@ import (
 	"github.com/bengobox/auth-api/internal/config"
 	"github.com/bengobox/auth-api/internal/ent"
 	authmiddleware "github.com/bengobox/auth-api/internal/httpapi/middleware"
+	"github.com/bengobox/auth-api/internal/platformowner"
 	"github.com/bengobox/auth-api/internal/services/auth"
 	"github.com/bengobox/auth-api/internal/services/oidc"
 	"github.com/bengobox/auth-api/internal/token"
@@ -21,24 +22,10 @@ import (
 )
 
 // platformTenantSlug is the slug of the platform/owner tenant. Members of this
-// tenant holding an admin-tier role are platform owners and may sign into ANY
-// tenant — mirroring how the is_platform_owner claim grants cross-tenant access
-// across the other services.
-const platformTenantSlug = "codevertex"
-
-// isPlatformAdminRole reports whether roles contains an admin-tier role name.
-// Deliberately narrow: holding ANY role in the platform tenant (e.g. "member",
-// or a custom role like "COO") must NOT grant platform-wide access — only an
-// actual admin/superuser role does. Mirrors internal/services/auth's helper of
-// the same name (duplicated here to avoid a cross-package import for one guard).
-func isPlatformAdminRole(roles []string) bool {
-	for _, r := range roles {
-		if r == "superuser" || r == "admin" {
-			return true
-		}
-	}
-	return false
-}
+// tenant holding a platform owner role (platformowner.HasRole, PLATFORM_OWNER_ROLES)
+// are platform owners and may sign into ANY tenant, mirroring how the
+// is_platform_owner claim grants cross-tenant access across the other services.
+const platformTenantSlug = platformowner.TenantSlug
 
 // RolesPermissionsProvider returns roles and canonical permission codes for a user (for JWT claims).
 type RolesPermissionsProvider interface {
@@ -298,7 +285,7 @@ func (h *OIDCHandler) Authorize(w http.ResponseWriter, r *http.Request) {
 			// enough: it is only stamped on sessions minted IN the codevertex
 			// context, so a platform owner whose session was created against
 			// another tenant would otherwise be denied here.
-			if m.TenantSlug == tenantFromURL || (m.TenantSlug == platformTenantSlug && isPlatformAdminRole(m.Roles)) {
+			if m.TenantSlug == tenantFromURL || (m.TenantSlug == platformTenantSlug && platformowner.HasRole(m.Roles)) {
 				isMember = true
 				break
 			}
@@ -417,12 +404,12 @@ func (h *OIDCHandler) Token(w http.ResponseWriter, r *http.Request) {
 	var roles []string
 	var tenantID *uuid.UUID
 	var tenantSlug string
-	// Platform owners (members of the platform tenant holding an admin-tier role)
+	// Platform owners (members of the platform tenant holding a platform owner role)
 	// may obtain a token scoped to ANY tenant — the same cross-tenant access the
 	// is_platform_owner claim grants in pos-api / treasury / inventory.
 	isPlatformOwner := false
 	for _, m := range memberships {
-		if m.TenantSlug == platformTenantSlug && isPlatformAdminRole(m.Roles) {
+		if m.TenantSlug == platformTenantSlug && platformowner.HasRole(m.Roles) {
 			isPlatformOwner = true
 			break
 		}

@@ -18,10 +18,12 @@ import (
 func TestPlatformOwnerCannotSkipMFAByNamingAnotherTenant(t *testing.T) {
 	w := newMFATestWorld(t)
 	ctx := context.Background()
-	if _, err := w.s.SetPlatformMFAPolicy(ctx, MFAPolicy{RequiredRoles: []string{"admin"}}); err != nil {
+	if _, err := w.s.SetPlatformMFAPolicy(ctx, MFAPolicy{RequiredRoles: []string{"superuser"}}); err != nil {
 		t.Fatal(err)
 	}
-	owner, secret := w.member(t, w.platform, []string{"admin"}, true)
+	// A platform owner holds a platform owner role (superuser) in the platform tenant; admin there
+	// is only a tenant admin since 2026-12-02.
+	owner, secret := w.member(t, w.platform, []string{"superuser"}, true)
 
 	if _, err := w.login(owner, w.plain, ""); !isMFARequired(err) {
 		t.Fatalf("password alone on another tenant: %v, want the code asked for", err)

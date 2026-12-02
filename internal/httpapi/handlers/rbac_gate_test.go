@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	authmiddleware "github.com/bengobox/auth-api/internal/httpapi/middleware"
+	"github.com/bengobox/auth-api/internal/platformowner"
 	"github.com/bengobox/auth-api/internal/token"
 )
 
@@ -16,8 +17,8 @@ import (
 // granted it. TenantMembership roles are tenant-scoped, not global, so this
 // let the admin of ANY ordinary tenant (e.g. Urban Loft Cafe) manage every
 // tenant, OAuth client, and rotate the platform's signing keys. The fix
-// requires claims.IsPlatformOwner (computed elsewhere, scoped to an
-// admin-tier role held specifically within the "codevertex" tenant) instead.
+// requires claims.IsPlatformOwner (computed elsewhere, scoped to a platform
+// owner role held specifically within the "codevertex" tenant) instead.
 // These tests assert the FIXED behavior and must fail loudly if the
 // bare-role-string shortcut is ever reintroduced.
 
@@ -29,13 +30,15 @@ func reqWithClaims(claims *token.Claims) *http.Request {
 	return r
 }
 
-func TestIsPlatformAdminRole_Handlers(t *testing.T) {
+// The handlers decide platform ownership with the same predicate as token minting (the former
+// duplicate isPlatformAdminRole is gone). Since 2026-12-02 admin in codevertex is a tenant admin.
+func TestPlatformOwnerRole_Handlers(t *testing.T) {
 	cases := []struct {
 		name  string
 		roles []string
 		want  bool
 	}{
-		{"admin qualifies", []string{"admin"}, true},
+		{"admin no longer qualifies", []string{"admin"}, false},
 		{"superuser qualifies", []string{"superuser"}, true},
 		{"member alone does not qualify", []string{"member"}, false},
 		{"custom COO role does not qualify", []string{"COO"}, false},
@@ -44,8 +47,8 @@ func TestIsPlatformAdminRole_Handlers(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			if got := isPlatformAdminRole(c.roles); got != c.want {
-				t.Errorf("isPlatformAdminRole(%v) = %v, want %v", c.roles, got, c.want)
+			if got := platformowner.HasRole(c.roles); got != c.want {
+				t.Errorf("platformowner.HasRole(%v) = %v, want %v", c.roles, got, c.want)
 			}
 		})
 	}

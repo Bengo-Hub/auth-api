@@ -157,8 +157,8 @@ func generateClientID() (string, error) {
 // requirePlatformAdmin gates platform-type Apps management. A bare
 // "superuser" role string must NOT qualify on its own: TenantMembership roles
 // are tenant-scoped, so a "superuser" in any ordinary tenant would otherwise
-// get platform-wide App management. Only claims.IsPlatformOwner (admin-tier
-// role within the "codevertex" tenant specifically) counts.
+// get platform-wide App management. Only claims.IsPlatformOwner (a platform
+// owner role within the "codevertex" tenant specifically) counts.
 func requirePlatformAdmin(claims *token.Claims) bool {
 	return claims.IsPlatformOwner
 }

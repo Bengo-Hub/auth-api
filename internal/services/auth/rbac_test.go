@@ -2,32 +2,24 @@ package auth
 
 import "testing"
 
-// Regression coverage for the 2026-08-18 platform-admin gating fix: a
-// non-admin role (e.g. a custom "COO" role) inside the platform tenant must
-// never be treated as a platform admin — only admin/superuser qualifies.
-func TestIsPlatformAdminRole(t *testing.T) {
+// The platform owner rule itself is tested in internal/platformowner (PLATFORM_OWNER_ROLES). The
+// wildcard roles are the all-permission roles the anti-escalation rule treats as holding every
+// permission; admin stays one of them although it is no longer a platform owner role.
+func TestIsWildcardRole(t *testing.T) {
 	cases := []struct {
-		name  string
-		roles []string
-		want  bool
+		code string
+		want bool
 	}{
-		{"admin qualifies", []string{"admin"}, true},
-		{"superuser qualifies", []string{"superuser"}, true},
-		{"admin among other roles qualifies", []string{"member", "admin"}, true},
-		{"member alone does not qualify", []string{"member"}, false},
-		{"custom COO role does not qualify", []string{"COO"}, false},
-		{"owner alone does not qualify (not admin/superuser)", []string{"owner"}, false},
-		{"MarketFlow app reviewer does not qualify", []string{"marketflow_reviewer"}, false},
-		{"MarketFlow app reviewer in the platform tenant does not qualify", []string{"member", "marketflow_reviewer"}, false},
-		{"empty roles does not qualify", []string{}, false},
-		{"nil roles does not qualify", nil, false},
-		{"case-sensitive: Admin (capitalized) does not qualify", []string{"Admin"}, false},
+		{"superuser", true},
+		{"superusers", true},
+		{"admin", true},
+		{"manager", false},
+		{"cto", false},
+		{"", false},
 	}
 	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			if got := isPlatformAdminRole(c.roles); got != c.want {
-				t.Errorf("isPlatformAdminRole(%v) = %v, want %v", c.roles, got, c.want)
-			}
-		})
+		if got := IsWildcardRole(c.code); got != c.want {
+			t.Errorf("IsWildcardRole(%q) = %v, want %v", c.code, got, c.want)
+		}
 	}
 }

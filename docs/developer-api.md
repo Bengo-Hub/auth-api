@@ -244,15 +244,76 @@ POST /api/v1/session/end       # revokes the cookie's session and clears the coo
 
 ## Admin APIs
 
-Require `Authorization: Bearer <platform_admin_jwt>`:
+Platform-wide admin endpoints require a platform owner session (or an admin-scoped service token):
 
-- Tenants: `GET/POST /api/v1/admin/tenants`
-- Tenant members: `GET/POST /api/v1/admin/tenants/{id}/members`
+- Tenants: `GET/POST /api/v1/admin/tenants`, `DELETE /api/v1/admin/tenants/{id}`, `POST .../approve|reject`
+- Business invites: `POST /api/v1/admin/business-invites` (signed-in platform owner only)
 - OAuth Clients: `GET/POST /api/v1/admin/clients`
 - Users: `GET /api/v1/admin/users`, `PATCH /api/v1/admin/users/{id}`, `POST /api/v1/admin/users/{id}/suspend|deactivate|activate`
+- Roles and permissions: `/api/v1/admin/roles`, `PUT /api/v1/admin/roles/{code}/permissions`, `GET /api/v1/admin/permissions`
+- Password policy, platform and tenant MFA policy, MFA reset, apps and keys, backups, integrations
+- Sign-in URL repair: `POST /api/v1/admin/tenants/{id}/provision-oauth-redirects` (platform owners only since 2026-12-02)
 - Entitlements: `GET/POST /api/v1/admin/entitlements`
 - Usage increment: `POST /api/v1/admin/usage/increment`
 - Rotate signing keys: `POST /api/v1/admin/keys/rotate`
+
+### Who is a platform owner (2026-12-02)
+
+A platform owner is an active member of the `codevertex` tenant holding a platform owner role. The
+roles come from `PLATFORM_OWNER_ROLES` (comma list, default `superuser,superusers`). `admin` is not
+one: in `codevertex`, as in every organisation, it is a tenant admin role. Token minting, `/me`, the
+login response, OIDC `/authorize` and `/token`, and the services resolver all use the same predicate
+(`internal/platformowner`). Access tokens minted before a deploy keep their claim until they expire.
+
+### Tenant team and profile endpoints (permission based)
+
+A member of the target organisation (token `tenant_id` equal to `{id}`) may call these when they hold
+a tenant admin role (`admin`, `superuser`, `superusers`) or the permission code. Platform owners and
+admin-scoped service tokens may call them for any organisation.
+
+| Endpoint | Permission |
+|----------|------------|
+| `PUT /api/v1/admin/tenants/{id}` (own profile; `is_demo`, platform-only metadata and the MFA policy stay with platform owners) | `auth.tenants.change` |
+| `GET /api/v1/admin/tenants/{id}/members` | `auth.users.view` |
+| `POST /api/v1/admin/tenants/{id}/members` | `auth.users.add` |
+| `PUT /api/v1/admin/tenants/{id}/members/{user_id}`, `POST .../service-pin` | `auth.users.change` |
+| `DELETE /api/v1/admin/tenants/{id}/members/{user_id}` | `auth.users.delete` |
+| `POST /api/v1/admin/users/{user_id}/reset-password`, `POST .../send-password-reset` | `auth.users.change` |
+| `GET /api/v1/admin/tenants/{id}/assignable-roles` | `auth.users.add` or `auth.users.change` |
+| `GET /api/v1/admin/tenants/{id}/permissions` | `auth.users.add` or `auth.users.change` |
+
+### Anti-escalation
+
+Nobody gives a role they could not hold themselves. The rule applies to every signed-in person,
+platform owners included; service-to-service calls (no signed-in person) are exempt. For each role a
+member does not hold yet (adding or updating a member):
+
+1. A wildcard role (`admin`, `superuser`, `superusers`) needs the caller to hold that role or a
+   platform owner role.
+2. Any other role's permission codes must all be the caller's. A caller holding a wildcard role
+   holds every permission.
+3. Outside the platform team, the role must belong to a service in the organisation's plan, or be a
+   cross-service job role (scope `platform` or empty) other than the super and platform-only roles
+   (`developer`, `member`, `customer`).
+
+A refusal is 403 `role_not_grantable`, naming each role and why. The earlier 422 `role_not_allowed`
+(super, platform-only or unknown roles) still comes first. The same rule protects members: changing,
+removing, setting a PIN for or resetting the password of a member holding a role the caller could
+not give is 403 `member_not_manageable`. `PUT /api/v1/admin/roles/{code}/permissions` refuses codes
+the caller does not hold (403 `permission_not_grantable`). Adding a member also checks the plan's
+`max_admins` limit (422 `admin_limit_reached`), as updating already did.
+
+`GET /api/v1/admin/tenants/{id}/assignable-roles` answers the roles the caller may give there:
+`{"roles":[{"role_code","name","description","scope","is_wildcard","permission_codes"}]}`, sorted by
+code. Floor roles are also matched to the organisation's kinds of business (its use cases): a
+waiter, bar, kitchen or floor supervisor is offered only to hospitality-type businesses, a
+technician only to services businesses, and so on. The map is `usecase.DefaultRoleUseCases`, and
+config `ROLE_USE_CASES` (JSON `{"role": ["use_case", ...]}`, codes or aliases) replaces it. An
+organisation with no use case, or only use cases the map does not mention, sees every role, so a
+missing use case never empties the list. `GET /api/v1/admin/tenants/{id}/permissions` answers the permission catalogue (same shape as
+`GET /api/v1/admin/permissions`) limited to the services in the plan plus the tenant `auth.*` codes
+(`TENANT_AUTH_PERMISSIONS`; default the profile, preferences, notifications and users codes plus
+`auth.tenants.view` and `auth.tenants.change`). The role catalogue behind both is cached for a minute.
 
 ## App Management (S2S Tokens)
 

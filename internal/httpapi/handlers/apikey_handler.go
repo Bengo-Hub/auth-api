@@ -15,8 +15,8 @@ import (
 	"go.uber.org/zap"
 )
 
-// isPlatformOrS2SAdmin reports whether claims belong to a platform owner (admin-tier role within
-// the "codevertex" tenant) or an admin-scoped S2S token. A bare "admin" or "superuser" role string
+// isPlatformOrS2SAdmin reports whether claims belong to a platform owner (a platform owner role
+// within the "codevertex" tenant) or an admin-scoped S2S token. A bare "admin" or "superuser" role string
 // does not count, since TenantMembership roles are tenant-scoped, not global.
 func isPlatformOrS2SAdmin(claims *token.Claims) bool {
 	if claims.IsPlatformOwner {

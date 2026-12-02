@@ -374,6 +374,19 @@ var rolePerms = map[string][]string{
 		"auth.preferences.view", "auth.preferences.change",
 		"auth.notifications.view",
 	},
+	// coo and cto: officer roles (ERP groups of the same name carry the module permissions; the
+	// codes here are the SSO self-service set, plus read-only audit for the CTO). Seeding them keeps
+	// a fresh database's catalogue complete instead of waiting for erp-api's role sync.
+	"coo": {
+		"auth.profile.view", "auth.profile.change",
+		"auth.preferences.view", "auth.preferences.change",
+		"auth.notifications.view",
+	},
+	"cto": {
+		"auth.profile.view", "auth.profile.change",
+		"auth.preferences.view", "auth.preferences.change",
+		"auth.notifications.view", "auth.audit.view",
+	},
 	// hr_manager — full manage on HR modules + approvals (view/add/change/delete).
 	"hr_manager": {
 		"auth.profile.view", "auth.profile.change",

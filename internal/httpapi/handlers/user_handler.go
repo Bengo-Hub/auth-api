@@ -20,6 +20,7 @@ import (
 	authmiddleware "github.com/bengobox/auth-api/internal/httpapi/middleware"
 	"github.com/bengobox/auth-api/internal/password"
 	"github.com/bengobox/auth-api/internal/pkg/imageutil"
+	"github.com/bengobox/auth-api/internal/services/access"
 	"github.com/bengobox/auth-api/internal/services/auth"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -40,7 +41,12 @@ type UserHandler struct {
 	redisNamespace string
 	authUIURL      string
 	setPassword    SetPasswordLinker // invite set-password links (set_password_link.go)
+	// access reads the role catalogue for the member-manage rule (tenant_rbac.go).
+	access *access.Resolver
 }
+
+// SetAccessResolver wires the role catalogue the member password actions check against.
+func (h *UserHandler) SetAccessResolver(r *access.Resolver) { h.access = r }
 
 func NewUserHandler(entClient *ent.Client, hasher *password.Hasher, authSvc AuthService, redisClient *redis.Client, redisNamespace, authUIURL string, logger *zap.Logger) *UserHandler {
 	return &UserHandler{
@@ -59,37 +65,35 @@ func (h *UserHandler) requirePlatformAdmin(r *http.Request) bool {
 	return ok && claims != nil && claims.IsPlatformOwner
 }
 
-// requireAdminForTenant authorizes a privileged per-user admin action (password
-// reset) for either a platform admin, or a tenant admin of the SAME tenant the
-// target user belongs to — preventing a tenant A admin from acting on a tenant B
-// user via a guessed/enumerated user_id. Uses the broader tenant-admin role set
-// (kept in sync with auth-ui's TENANT_ADMIN_ROLES, mirroring outlet_handler.go's
-// identical list) rather than admin_handler.go's stricter superuser/admin pair,
-// since a Team-page "reset a colleague's password" action should be reachable by
-// any real tenant admin.
-func (h *UserHandler) requireAdminForTenant(r *http.Request, targetTenantID uuid.UUID) bool {
-	claims, ok := authmiddleware.ClaimsFromContext(r.Context())
-	if !ok || claims == nil {
-		return false
-	}
-	if claims.IsPlatformOwner {
-		return true
-	}
-	for _, s := range claims.Scope {
-		if s == "admin" || s == "auth.admin" {
-			return true
+// authorizeMemberCredentials decides a password action on u (reset, reset email) from a team
+// screen: a platform owner or admin-scoped service, or a member of the person's organisation
+// holding a tenant admin role or auth.users.change who outranks the person there (tenant_rbac.go).
+// The organisation is the caller's own when the person belongs to it, else the person's primary
+// one. It answers the organisation, or uuid.Nil and false after writing the refusal.
+func (h *UserHandler) authorizeMemberCredentials(w http.ResponseWriter, r *http.Request, u *ent.User) (uuid.UUID, bool) {
+	tenantID := h.resolveUserTenantID(r.Context(), u)
+	if claims, ok := authmiddleware.ClaimsFromContext(r.Context()); ok && claims != nil && !isPlatformActor(r) {
+		if own, err := uuid.Parse(claims.TenantID); err == nil {
+			if roles, err := memberRolesIn(r.Context(), h.ent, own, u.ID); err == nil && roles != nil {
+				tenantID = own
+			}
 		}
 	}
-	if targetTenantID == uuid.Nil || claims.TenantID != targetTenantID.String() {
-		return false
+	if !requireTenantPermission(r, tenantID, permUsersChange) {
+		writeError(w, http.StatusForbidden, "forbidden", "platform owner, or permission to change team members, required", nil)
+		return uuid.Nil, false
 	}
-	for _, role := range claims.Roles {
-		switch role {
-		case "superuser", "admin", "owner", "super_admin", "tenant_admin":
-			return true
+	if tenantID != uuid.Nil && !isPlatformActor(r) {
+		roles, err := memberRolesIn(r.Context(), h.ent, tenantID, u.ID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "server_error", "could not verify member", nil)
+			return uuid.Nil, false
+		}
+		if checkCanManageMember(w, r, h.access, roles) {
+			return uuid.Nil, false
 		}
 	}
-	return false
+	return tenantID, true
 }
 
 // resolveUserTenantID finds a user's tenant: their primary tenant if set, else their
@@ -666,8 +670,9 @@ type adminResetPasswordRequest struct {
 }
 
 // AdminResetPassword sets a user's password directly without the current
-// password. Callable by a platform admin, or a tenant admin acting on a user of
-// their OWN tenant. POST /api/v1/admin/users/{user_id}/reset-password
+// password. Callable by a platform admin, or a member of the user's OWN tenant
+// holding a tenant admin role or auth.users.change who outranks the user there
+// (authorizeMemberCredentials). POST /api/v1/admin/users/{user_id}/reset-password
 // Generates a temporary password when none is supplied and returns it ONCE.
 func (h *UserHandler) AdminResetPassword(w http.ResponseWriter, r *http.Request) {
 	userID, err := uuid.Parse(chi.URLParam(r, "user_id"))
@@ -685,9 +690,8 @@ func (h *UserHandler) AdminResetPassword(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusInternalServerError, "server_error", "failed to load user", nil)
 		return
 	}
-	tenantOfUser := h.resolveUserTenantID(r.Context(), u)
-	if !h.requireAdminForTenant(r, tenantOfUser) {
-		writeError(w, http.StatusForbidden, "forbidden", "platform admin or tenant admin required", nil)
+	tenantOfUser, allowed := h.authorizeMemberCredentials(w, r, u)
+	if !allowed {
 		return
 	}
 	// A tenant admin sets a password only for an account that is their organisation's alone; a
@@ -749,8 +753,9 @@ func (h *UserHandler) AdminResetPassword(w http.ResponseWriter, r *http.Request)
 }
 
 // AdminSendPasswordResetEmail triggers the standard password-reset email for a
-// user. Callable by a platform admin, or a tenant admin acting on a user of their
-// OWN tenant. POST /api/v1/admin/users/{user_id}/send-password-reset
+// user. Callable by a platform admin, or a member of the user's OWN tenant holding
+// a tenant admin role or auth.users.change who outranks the user there
+// (authorizeMemberCredentials). POST /api/v1/admin/users/{user_id}/send-password-reset
 func (h *UserHandler) AdminSendPasswordResetEmail(w http.ResponseWriter, r *http.Request) {
 	userID, err := uuid.Parse(chi.URLParam(r, "user_id"))
 	if err != nil {
@@ -767,9 +772,8 @@ func (h *UserHandler) AdminSendPasswordResetEmail(w http.ResponseWriter, r *http
 		writeError(w, http.StatusInternalServerError, "server_error", "failed to load user", nil)
 		return
 	}
-	targetTenantID := h.resolveUserTenantID(r.Context(), u)
-	if !h.requireAdminForTenant(r, targetTenantID) {
-		writeError(w, http.StatusForbidden, "forbidden", "platform admin or tenant admin required", nil)
+	targetTenantID, allowed := h.authorizeMemberCredentials(w, r, u)
+	if !allowed {
 		return
 	}
 

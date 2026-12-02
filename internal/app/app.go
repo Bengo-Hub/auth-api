@@ -27,6 +27,7 @@ import (
 	"github.com/bengobox/auth-api/internal/password"
 	platformevents "github.com/bengobox/auth-api/internal/platform/events"
 	"github.com/bengobox/auth-api/internal/platform/outbox"
+	"github.com/bengobox/auth-api/internal/platformowner"
 	githubprovider "github.com/bengobox/auth-api/internal/providers/github"
 	googleprovider "github.com/bengobox/auth-api/internal/providers/google"
 	microsoftprovider "github.com/bengobox/auth-api/internal/providers/microsoft"
@@ -63,6 +64,9 @@ type App struct {
 
 // New constructs the application.
 func New(ctx context.Context, cfg *config.Config, logger *zap.Logger) (*App, error) {
+	// Who is a platform owner (PLATFORM_OWNER_ROLES), before anything mints a token or checks one.
+	platformowner.Configure(cfg.PlatformOwnerRoles)
+	logger.Info("platform owner roles", zap.Strings("roles", platformowner.Roles()))
 	entClient, sqlDB, err := database.NewClient(ctx, cfg.Database)
 	if err != nil {
 		return nil, err
@@ -200,6 +204,13 @@ func New(ctx context.Context, cfg *config.Config, logger *zap.Logger) (*App, err
 		WithBusinessInvites(authService, parseAppURLs(cfg.App.BusinessInviteAppURLs))
 	adminHandler.SetTenantCache(redisClient)
 	adminHandler.SetAccessResolver(accessResolver)
+	adminHandler.SetTenantAuthPermissions(cfg.TenantAuthPermissions)
+	roleUseCases, err := usecase.ParseRoleUseCases(cfg.RoleUseCases)
+	if err != nil {
+		logger.Warn("ROLE_USE_CASES is not valid JSON; using the default map", zap.Error(err))
+		roleUseCases = usecase.DefaultRoleUseCases
+	}
+	adminHandler.SetRoleUseCases(roleUseCases)
 	adminHandler.SetDB(sqlDB)
 	// Tenant logos and service icons on the shared object storage (httpware/objectstore). Logos
 	// still inline as data: URIs are moved once in the background (a no-op once none remain).
@@ -296,6 +307,7 @@ func New(ctx context.Context, cfg *config.Config, logger *zap.Logger) (*App, err
 	integrationRequestHandler.SetAuthUIURL(cfg.App.AuthUIURL)
 	userHandler := handlers.NewUserHandler(entClient, hasher, authService, redisClient, cfg.Redis.Namespace, cfg.App.AuthUIURL, logger).
 		WithSetPasswordLinks(authService)
+	userHandler.SetAccessResolver(accessResolver)
 	// Profile pictures still inline as data: URIs move to object storage once (no-op after).
 	go func() {
 		rctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
@@ -471,6 +483,8 @@ func New(ctx context.Context, cfg *config.Config, logger *zap.Logger) (*App, err
 			UpdateTenantMember:       adminHandler.UpdateTenantMember,
 			S2SMemberOutletLimit:     adminHandler.S2SMemberOutletLimit,
 			RemoveTenantMember:       adminHandler.RemoveTenantMember,
+			AdminAssignableRoles:     adminHandler.AssignableRoles,
+			AdminTenantPermissions:   adminHandler.TenantPermissions,
 			S2SListTenantUsers:       adminHandler.S2SListTenantUsers,
 			S2STenantBillingContact:  adminHandler.S2STenantBillingContact,
 			S2STenantsReach:          adminHandler.S2STenantsReach,
@@ -478,7 +492,7 @@ func New(ctx context.Context, cfg *config.Config, logger *zap.Logger) (*App, err
 			S2SMFAStatus:             adminHandler.S2SMFAStatus,
 			S2SMFAVerify:             adminHandler.S2SMFAVerify,
 			SetUserServicePIN:        adminHandler.SetUserServicePIN,
-			ValidateAPIKey: apiKeyHandler.ValidateAPIKey,
+			ValidateAPIKey:           apiKeyHandler.ValidateAPIKey,
 			// App management
 			AdminCreateApp:       appHandler.CreateApp,
 			AdminListApps:        appHandler.ListApps,

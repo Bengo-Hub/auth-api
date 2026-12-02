@@ -191,6 +191,10 @@ type AuthHandlers struct {
 	// S2SMemberOutletLimit answers which outlets a member is limited to.
 	S2SMemberOutletLimit http.HandlerFunc
 	RemoveTenantMember   http.HandlerFunc
+	// Per-organisation role and permission views (tenant_rbac.go): the roles the caller may give
+	// in the tenant, and the permission catalogue filtered to the tenant's plan.
+	AdminAssignableRoles   http.HandlerFunc
+	AdminTenantPermissions http.HandlerFunc
 	// S2SListTenantUsers lists a tenant's active members for S2S callers (X-API-Key).
 	S2SListTenantUsers http.HandlerFunc
 	// S2STenantBillingContact answers which phone a tenant's billing messages go to.
@@ -569,6 +573,12 @@ func NewRouter(deps RouterDeps) http.Handler {
 						r.Delete("/{user_id}", deps.AuthHandlers.RemoveTenantMember)
 						r.Post("/{user_id}/service-pin", deps.AuthHandlers.SetUserServicePIN)
 					})
+					if deps.AuthHandlers.AdminAssignableRoles != nil {
+						r.Get("/assignable-roles", deps.AuthHandlers.AdminAssignableRoles)
+					}
+					if deps.AuthHandlers.AdminTenantPermissions != nil {
+						r.Get("/permissions", deps.AuthHandlers.AdminTenantPermissions)
+					}
 				})
 				r.Post("/clients", deps.AuthHandlers.AdminCreateClient)
 				r.Get("/clients", deps.AuthHandlers.AdminListClients)

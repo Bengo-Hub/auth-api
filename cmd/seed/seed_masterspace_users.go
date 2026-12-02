@@ -35,7 +35,8 @@ var masterspaceStaff = []struct {
 }
 
 // seedMasterspaceUsers provisions the Masterspace staff with a known temp password + mss membership.
-// Idempotent: existing accounts have their password reset to the temp password and must_change set.
+// Idempotent: existing accounts keep their password, and an existing mss membership keeps the
+// roles an admin gave it (the seed only sets a role when it creates the membership).
 func seedMasterspaceUsers(ctx context.Context, client *ent.Client, hasher *password.Hasher, tenantEntities []*tenantRef) error {
 	var mss *tenantRef
 	for _, te := range tenantEntities {
@@ -101,18 +102,20 @@ func seedMasterspaceUsers(ctx context.Context, client *ent.Client, hasher *passw
 			log.Printf("  ✓ Created user: %s (%s)", s.Email, s.Role)
 		}
 
-		// Upsert mss tenant membership with the user's role.
-		exists, _ := client.TenantMembership.Query().Where(
+		// Create the mss membership with the seed role only when there is none. An existing
+		// membership is left alone: this seed runs on every auth-api start and used to put the seed
+		// role back and reactivate the member, undoing an admin's role change or suspension.
+		exists, err := client.TenantMembership.Query().Where(
 			tenantmembership.UserID(u.ID), tenantmembership.TenantID(mss.ID),
 		).Exist(ctx)
+		if err != nil {
+			log.Printf("  membership lookup %s: %v", s.Email, err)
+			continue
+		}
 		if exists {
-			memb, err := client.TenantMembership.Query().Where(
-				tenantmembership.UserID(u.ID), tenantmembership.TenantID(mss.ID),
-			).Only(ctx)
-			if err == nil {
-				_, _ = memb.Update().SetRoles([]string{s.Role}).SetStatus("active").Save(ctx)
-			}
-		} else if _, err := client.TenantMembership.Create().
+			continue
+		}
+		if _, err := client.TenantMembership.Create().
 			SetUserID(u.ID).SetTenantID(mss.ID).SetRoles([]string{s.Role}).Save(ctx); err != nil {
 			log.Printf("  ⚠️  membership %s: %v", s.Email, err)
 		}

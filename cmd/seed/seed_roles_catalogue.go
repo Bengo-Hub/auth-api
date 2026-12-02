@@ -34,6 +34,8 @@ var platformSystemRoles = map[string]bool{
 var erpRoles = map[string]bool{
 	"superusers":          true,
 	"ceo":                 true,
+	"coo":                 true,
+	"cto":                 true,
 	"hr_manager":          true,
 	"hr_assistant":        true,
 	"ict_manager":         true,

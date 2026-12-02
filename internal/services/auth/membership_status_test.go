@@ -43,8 +43,15 @@ func TestSuspendedMembershipGrantsNothing(t *testing.T) {
 	if roles, _, _ := s.GetUserRolesAndPermissionsForTenant(ctx, u.ID, shop.ID); len(roles) != 1 {
 		t.Fatalf("active member keeps roles: %v", roles)
 	}
+	// Owner decision 2026-12-02: admin in the platform tenant is a tenant admin, not a platform owner.
+	if s.isPlatformOwnerUser(ctx, u.ID) {
+		t.Fatal("codevertex admin must not be a platform owner (PLATFORM_OWNER_ROLES is superuser only)")
+	}
+	if pm, err = pm.Update().SetRoles([]string{"superuser"}).Save(ctx); err != nil {
+		t.Fatal(err)
+	}
 	if !s.isPlatformOwnerUser(ctx, u.ID) {
-		t.Fatal("active codevertex admin is platform owner")
+		t.Fatal("active codevertex superuser is platform owner")
 	}
 
 	for _, status := range []string{"suspended", "deactivated"} {

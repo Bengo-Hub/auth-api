@@ -27,6 +27,7 @@ import (
 	"github.com/bengobox/auth-api/internal/oauth/state"
 	"github.com/bengobox/auth-api/internal/password"
 	"github.com/bengobox/auth-api/internal/platform/outbox"
+	"github.com/bengobox/auth-api/internal/platformowner"
 	githubprovider "github.com/bengobox/auth-api/internal/providers/github"
 	googleprovider "github.com/bengobox/auth-api/internal/providers/google"
 	microsoftprovider "github.com/bengobox/auth-api/internal/providers/microsoft"
@@ -1804,34 +1805,16 @@ func (s *Service) isPortalOrigin(origin string) bool {
 }
 
 // platformTenantSlug is the slug of the platform/owner tenant.
-const platformTenantSlug = "codevertex"
+const platformTenantSlug = platformowner.TenantSlug
 
-// isPlatformAdminRole reports whether roles contains an admin-tier role name.
-// Deliberately narrow: within the platform tenant, holding ANY role (e.g.
-// "member", "viewer", or a custom role like "COO") must NOT grant platform-wide
-// access — only an actual admin/superuser role does. A prior version of this
-// check looked only at tenant membership, so any user added to "codevertex"
-// (e.g. a support contact) became a full platform owner regardless of role.
-func isPlatformAdminRole(roles []string) bool {
-	for _, r := range roles {
-		if r == "superuser" || r == "admin" {
-			return true
-		}
-	}
-	return false
-}
-
-// IsPlatformOwner reports whether userID holds an admin-tier role (admin/
-// superuser) within the platform tenant ("codevertex") membership. Exported
-// so callers outside this package (e.g. the /me and login-response-caching
-// handlers) derive is_platform_owner the same way token minting does, instead
-// of re-deriving it from tenant slug alone.
+// IsPlatformOwner reports whether userID holds a platform owner role (platformowner.HasRole,
+// PLATFORM_OWNER_ROLES) within the platform tenant ("codevertex") membership. Exported so callers
+// outside this package (the /me and login-response-caching handlers) derive is_platform_owner the
+// same way token minting does, instead of re-deriving it from tenant slug alone.
 func (s *Service) IsPlatformOwner(ctx context.Context, userID uuid.UUID) bool {
 	return s.isPlatformOwnerUser(ctx, userID)
 }
 
-// isPlatformOwnerUser reports whether the user holds an admin-tier role
-// (admin/superuser) within their platform tenant ("codevertex") membership.
 // hasActiveMembership reports whether the user is an active member of the tenant.
 func (s *Service) hasActiveMembership(ctx context.Context, userID, tenantID uuid.UUID) bool {
 	n, err := s.entClient.TenantMembership.Query().
@@ -1840,6 +1823,9 @@ func (s *Service) hasActiveMembership(ctx context.Context, userID, tenantID uuid
 	return err == nil && n > 0
 }
 
+// isPlatformOwnerUser reports whether the user's active platform tenant membership holds a
+// platform owner role. Holding any other role there (admin, a job role such as COO, member) does
+// not make anyone a platform owner.
 func (s *Service) isPlatformOwnerUser(ctx context.Context, userID uuid.UUID) bool {
 	m, err := s.entClient.TenantMembership.Query().
 		Where(
@@ -1851,7 +1837,7 @@ func (s *Service) isPlatformOwnerUser(ctx context.Context, userID uuid.UUID) boo
 	if err != nil || m == nil {
 		return false
 	}
-	return isPlatformAdminRole(m.Roles)
+	return platformowner.HasRole(m.Roles)
 }
 
 func (s *Service) issueSession(ctx context.Context, in issueSessionInput) (*AuthResult, error) {
@@ -2047,7 +2033,7 @@ func (s *Service) issueSessionWithExisting(ctx context.Context, sessionEntity *e
 	}
 
 	// Build token input with subscription data if available.
-	// is_platform_owner requires an admin-tier role (admin/superuser) held
+	// is_platform_owner requires a platform owner role (PLATFORM_OWNER_ROLES) held
 	// specifically within the platform tenant — not mere membership, and
 	// membership-independent of the ACTIVE tenant: a platform admin signed
 	// into another tenant must still carry the claim, or /authorize denies
@@ -2076,10 +2062,10 @@ func (s *Service) issueSessionWithExisting(ctx context.Context, sessionEntity *e
 
 		// Platform owner may also be flagged via metadata (in addition to the canonical
 		// "codevertex" slug) so a renamed/secondary platform tenant still bypasses gating —
-		// but still only for an admin-tier role in THAT tenant specifically (tenantRoles,
+		// but still only for a platform owner role in THAT tenant specifically (tenantRoles,
 		// never the cross-tenant union fallback).
 		if powner, ok := tenantEntity.Metadata["is_platform_owner"]; ok {
-			if v, ok := powner.(bool); ok && v && isPlatformAdminRole(tenantRoles) {
+			if v, ok := powner.(bool); ok && v && platformowner.HasRole(tenantRoles) {
 				tokenInput.IsPlatformOwner = true
 			}
 		}

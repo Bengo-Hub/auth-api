@@ -3,7 +3,6 @@ package handlers
 import (
 	"context"
 	"net/http"
-	"strings"
 
 	"entgo.io/ent/dialect/sql"
 	"entgo.io/ent/dialect/sql/sqljson"
@@ -12,7 +11,6 @@ import (
 
 	"github.com/bengobox/auth-api/internal/ent"
 	entoutlet "github.com/bengobox/auth-api/internal/ent/outlet"
-	entrole "github.com/bengobox/auth-api/internal/ent/role"
 	"github.com/bengobox/auth-api/internal/ent/tenantmembership"
 	authmiddleware "github.com/bengobox/auth-api/internal/httpapi/middleware"
 )
@@ -100,15 +98,7 @@ func isPlatformActor(r *http.Request) bool {
 	if !ok || claims == nil {
 		return false
 	}
-	if claims.IsPlatformOwner {
-		return true
-	}
-	for _, s := range claims.Scope {
-		if s == "admin" || s == "auth.admin" {
-			return true
-		}
-	}
-	return false
+	return claims.IsPlatformOwner || hasAdminScope(claims)
 }
 
 // countActiveTenantAdmins counts the tenant's active admins, leaving out exclude.
@@ -126,29 +116,6 @@ func (h *AdminHandler) countActiveTenantAdmins(ctx context.Context, tenantID, ex
 				))
 			},
 		).Count(ctx)
-}
-
-// checkGrantableRoles refuses roles a tenant admin may not grant. It answers true after writing the
-// refusal.
-func (h *AdminHandler) checkGrantableRoles(w http.ResponseWriter, r *http.Request, requested, existing []string) bool {
-	if len(requested) == 0 || isPlatformActor(r) {
-		return false
-	}
-	rows, err := h.ent.Role.Query().Where(entrole.RoleCodeIn(requested...)).Select(entrole.FieldRoleCode).All(r.Context())
-	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "roles_unavailable", "Roles could not be read; try again shortly.", nil)
-		return true
-	}
-	known := make(map[string]bool, len(rows))
-	for _, row := range rows {
-		known[row.RoleCode] = true
-	}
-	if refused := refusedRoles(requested, existing, known); len(refused) > 0 {
-		writeError(w, http.StatusUnprocessableEntity, "role_not_allowed",
-			"These roles cannot be assigned: "+strings.Join(refused, ", ")+".", map[string]any{"roles": refused})
-		return true
-	}
-	return false
 }
 
 // checkAdminLimit refuses a new admin beyond the plan's max_admins, read from the caller's token.

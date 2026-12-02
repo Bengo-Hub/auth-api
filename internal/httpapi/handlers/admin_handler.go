@@ -69,6 +69,11 @@ type AdminHandler struct {
 	// inviter and inviteAppURLs serve business invites (business_invite.go).
 	inviter       BusinessInviter
 	inviteAppURLs map[string]string
+	// tenantAuthPerms are the auth.* codes the tenant permission view shows (tenant_rbac.go).
+	tenantAuthPerms []string
+	// roleUseCases limits floor roles to the kinds of business that run them (config
+	// ROLE_USE_CASES); nil means usecase.DefaultRoleUseCases.
+	roleUseCases map[string][]string
 }
 
 // writeAudit records an admin mutation against tenantID, with the caller as actor.
@@ -150,7 +155,8 @@ func (h *AdminHandler) requireAdmin(r *http.Request) bool {
 		return false
 	}
 
-	// Platform owners (admin-tier role within the "codevertex" tenant) bypass all RBAC.
+	// Platform owners (a platform owner role, superuser by default, within the "codevertex"
+	// tenant) bypass all RBAC.
 	if claims.IsPlatformOwner {
 		return true
 	}
@@ -911,16 +917,13 @@ func (h *AdminHandler) UpdateTenant(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_request", "invalid id", nil)
 		return
 	}
-	// Own-tenant admins/superusers may update their own tenant's profile
-	// (branding, contact info, tax details, ...) -- this was previously
-	// gated by requireAdmin (platform-wide only), which meant no tenant's
-	// own admin could ever update their own branding, only a platform
-	// owner or an S2S admin-scoped token. See requireAdmin's own comment:
-	// "Use requireTenantAdmin instead for actions scoped to the caller's
-	// own tenant" -- every sibling tenant-scoped handler in this file
-	// (member CRUD, service-pin) already follows that; this one didn't.
-	if !h.requireTenantAdmin(r, id) {
-		writeError(w, http.StatusForbidden, "forbidden", "admin scope required", nil)
+	// A member of THIS tenant holding a tenant admin role or auth.tenants.change may update their
+	// own organisation's profile (branding, contact info, tax details, ...); a platform owner or an
+	// S2S admin-scoped token may update any. The platform-only parts stay with platform owners
+	// below: is_demo, the platform-only metadata keys and the MFA policy (owner decision
+	// 2026-12-02: tenants edit only their own non-critical profile fields).
+	if !requireTenantPermission(r, id, permTenantsChange) {
+		writeError(w, http.StatusForbidden, "forbidden", "You need permission to change this organisation's profile.", nil)
 		return
 	}
 
@@ -1351,9 +1354,10 @@ func (h *AdminHandler) ProvisionTenantOAuthRedirects(w http.ResponseWriter, r *h
 		writeError(w, http.StatusBadRequest, "invalid_request", "invalid tenant_id", nil)
 		return
 	}
-	// The organization's own admin may repair its sign-in URLs (a platform admin may for any).
-	if !h.requireTenantAdmin(r, tenantID) {
-		writeError(w, http.StatusForbidden, "forbidden", "tenant admin required", nil)
+	// Platform owners only (2026-12-02): OAuth client redirect URIs are platform configuration. A
+	// tenant's own slug or use case change moves its URIs by itself (UpdateTenant).
+	if !h.requireAdmin(r) {
+		writeError(w, http.StatusForbidden, "forbidden", "platform owner required", nil)
 		return
 	}
 	t, err := h.ent.Tenant.Get(r.Context(), tenantID)
@@ -2178,8 +2182,8 @@ func (h *AdminHandler) AddTenantMember(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_request", "invalid tenant_id", nil)
 		return
 	}
-	if !h.requireTenantAdmin(r, tenantID) {
-		writeError(w, http.StatusForbidden, "forbidden", "tenant admin required", nil)
+	if !requireTenantPermission(r, tenantID, permUsersAdd) {
+		writeError(w, http.StatusForbidden, "forbidden", "You need permission to add team members.", nil)
 		return
 	}
 
@@ -2193,9 +2197,23 @@ func (h *AdminHandler) AddTenantMember(w http.ResponseWriter, r *http.Request) {
 			"Admin, owner and superuser roles are given by an organisation admin in the accounts site, not by an app.", nil)
 		return
 	}
-	// Checked before any account is created. A service adding a member for itself comes in with
-	// platform claims and may use its own roles.
-	if h.checkGrantableRoles(w, r, req.Roles, nil) {
+	// Checked before any account is created, against the person's current membership when they
+	// already have one: roles they hold pass, a member who outranks the caller is left alone, and
+	// a new admin counts against the plan's admin limit. A service adding a member for itself
+	// comes in with platform claims and may use its own roles.
+	targetID, targetRoles, terr := h.existingAddTarget(r.Context(), tenantID, req)
+	if terr != nil {
+		h.logger.Error("Failed to look up the member being added", zap.Error(terr))
+		writeError(w, http.StatusInternalServerError, "server_error", "user lookup failed", nil)
+		return
+	}
+	if targetRoles != nil && checkCanManageMember(w, r, h.access, targetRoles) {
+		return
+	}
+	if h.checkGrantableRoles(w, r, tenantID, req.Roles, targetRoles) {
+		return
+	}
+	if h.checkAdminLimit(w, r, tenantID, targetID, targetRoles, req.Roles) {
 		return
 	}
 	// Assigned services (optional), checked before any account is created: in the plan and backed
@@ -2579,8 +2597,10 @@ func (h *AdminHandler) ListTenantMembers(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, "invalid_request", "invalid tenant_id", nil)
 		return
 	}
-	if !h.requireTenantAdmin(r, tenantID) {
-		writeError(w, http.StatusForbidden, "forbidden", "tenant admin required", nil)
+	// The team list: tenant admins, or members holding auth.users.view (a manager who may change
+	// members has to see them first).
+	if !requireTenantPermission(r, tenantID, permUsersView) {
+		writeError(w, http.StatusForbidden, "forbidden", "You need permission to view team members.", nil)
 		return
 	}
 
@@ -2969,8 +2989,8 @@ func (h *AdminHandler) UpdateTenantMember(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusBadRequest, "invalid_request", "invalid tenant_id", nil)
 		return
 	}
-	if !h.requireTenantAdmin(r, tenantID) {
-		writeError(w, http.StatusForbidden, "forbidden", "tenant admin required", nil)
+	if !requireTenantPermission(r, tenantID, permUsersChange) {
+		writeError(w, http.StatusForbidden, "forbidden", "You need permission to change team members.", nil)
 		return
 	}
 
@@ -3002,7 +3022,10 @@ func (h *AdminHandler) UpdateTenantMember(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	if h.checkGrantableRoles(w, r, req.Roles, membership.Roles) {
+	if checkCanManageMember(w, r, h.access, membership.Roles) {
+		return
+	}
+	if h.checkGrantableRoles(w, r, tenantID, req.Roles, membership.Roles) {
 		return
 	}
 	if len(req.Roles) > 0 && h.checkAdminLimit(w, r, tenantID, userID, membership.Roles, req.Roles) {
@@ -3180,8 +3203,8 @@ func (h *AdminHandler) RemoveTenantMember(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusBadRequest, "invalid_request", "invalid tenant_id", nil)
 		return
 	}
-	if !h.requireTenantAdmin(r, tenantID) {
-		writeError(w, http.StatusForbidden, "forbidden", "tenant admin required", nil)
+	if !requireTenantPermission(r, tenantID, permUsersDelete) {
+		writeError(w, http.StatusForbidden, "forbidden", "You need permission to remove team members.", nil)
 		return
 	}
 
@@ -3196,6 +3219,9 @@ func (h *AdminHandler) RemoveTenantMember(w http.ResponseWriter, r *http.Request
 	if err != nil && !ent.IsNotFound(err) {
 		h.logger.Error("Failed to find tenant member", zap.Error(err))
 		writeError(w, http.StatusInternalServerError, "server_error", "could not remove member", nil)
+		return
+	}
+	if member != nil && checkCanManageMember(w, r, h.access, member.Roles) {
 		return
 	}
 	if member != nil && h.checkKeepsAnAdmin(w, r, tenantID, member) {
@@ -3249,8 +3275,8 @@ func (h *AdminHandler) SetUserServicePIN(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, "invalid_request", "invalid tenant_id", nil)
 		return
 	}
-	if !h.requireTenantAdmin(r, tenantID) {
-		writeError(w, http.StatusForbidden, "forbidden", "tenant admin required", nil)
+	if !requireTenantPermission(r, tenantID, permUsersChange) {
+		writeError(w, http.StatusForbidden, "forbidden", "You need permission to change team members.", nil)
 		return
 	}
 
@@ -3297,6 +3323,10 @@ func (h *AdminHandler) SetUserServicePIN(w http.ResponseWriter, r *http.Request)
 		}
 		h.logger.Error("Failed to find tenant member", zap.Error(err))
 		writeError(w, http.StatusInternalServerError, "server_error", "could not verify member", nil)
+		return
+	}
+	// A PIN signs the member in: nobody sets one for a member who outranks them.
+	if checkCanManageMember(w, r, h.access, membership.Roles) {
 		return
 	}
 

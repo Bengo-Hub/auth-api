@@ -29,7 +29,7 @@ func NewRBACHandler(svc *auth.Service, logger *zap.Logger) *RBACHandler {
 }
 
 // requireAdmin mirrors AdminHandler.requireAdmin: only platform owners
-// (admin-tier role within the "codevertex" tenant) or admin-scoped S2S tokens
+// (a platform owner role within the "codevertex" tenant) or admin-scoped S2S tokens
 // may manage RBAC (roles, permissions, audit log, password policy) — these are
 // platform-wide surfaces, so a bare "admin"/"superuser" role string from ANY
 // ordinary tenant must NOT qualify (role names are tenant-scoped, not global).
@@ -273,6 +273,14 @@ func (h *RBACHandler) SetRolePermissions(w http.ResponseWriter, r *http.Request)
 	var req setRolePermissionsRequest
 	if err := decodeJSON(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_request", "invalid payload", nil)
+		return
+	}
+	// Anti-escalation: a person gives a role only permissions they hold themselves (a wildcard
+	// role holds them all). Service calls are exempt.
+	if missing := permissionsNotHeld(r, req.PermissionCodes); len(missing) > 0 {
+		writeError(w, http.StatusForbidden, "permission_not_grantable",
+			"You cannot give permissions you do not have: "+strings.Join(missing, ", ")+".",
+			map[string]any{"permissions": missing})
 		return
 	}
 	codes, err := h.svc.SetRolePermissions(r.Context(), code, req.PermissionCodes)

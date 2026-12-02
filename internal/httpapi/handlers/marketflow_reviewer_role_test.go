@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	authmiddleware "github.com/bengobox/auth-api/internal/httpapi/middleware"
+	"github.com/bengobox/auth-api/internal/platformowner"
 	"github.com/bengobox/auth-api/internal/token"
 )
 
@@ -15,8 +16,8 @@ import (
 // so holding it can never make anyone an organisation admin, a billing contact or a platform owner.
 func TestMarketflowReviewerIsNeverAdminTier(t *testing.T) {
 	roles := []string{"marketflow_reviewer"}
-	if isPlatformAdminRole(roles) {
-		t.Error("isPlatformAdminRole: reviewer must not be admin tier")
+	if platformowner.HasRole(roles) {
+		t.Error("platformowner.HasRole: reviewer must not be a platform owner role")
 	}
 	if isTenantAdminRole("marketflow_reviewer") || hasTenantAdminRole(roles) {
 		t.Error("tenant admin: reviewer must not be a tenant admin")

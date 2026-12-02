@@ -181,7 +181,22 @@ All access tokens are RS256-signed JWTs. Verify via the JWKS endpoint using the 
 
 ## Admin APIs
 
-All admin endpoints require a JWT with `admin` or `super_admin` role.
+Platform-wide admin endpoints require a platform owner session: a `superuser` (config
+`PLATFORM_OWNER_ROLES`) in the `codevertex` tenant. Tenant team endpoints are permission based: a
+tenant admin of that organisation, or a member holding `auth.users.add`, `auth.users.change`,
+`auth.users.delete` or `auth.tenants.change`. See `docs/developer-api.md` (Admin APIs) for the
+full table and the anti-escalation rule.
+
+### Team Tab (Roles)
+
+```
+GET    /api/v1/admin/tenants/{id}/assignable-roles  -- Roles the signed-in person may give here
+GET    /api/v1/admin/tenants/{id}/permissions       -- Permission catalogue for the tenant's plan
+```
+
+The Team tab's invite role list, role filter and Roles dialog come from `assignable-roles`. A 403
+is not retried; the tab shows an empty state. A refused change shows the API's message
+(`role_not_grantable`, `member_not_manageable`).
 
 ### Tenant Management
 
@@ -224,7 +239,7 @@ POST   /api/v1/admin/keys/rotate    -- Rotate JWKS signing keys
 
 ## Platform Admin APIs
 
-Platform admin endpoints are gated by `super_admin` role (platform admin at `admin@codevertexafrica.com`).
+Platform admin endpoints are gated by `is_platform_owner`: a platform owner role (`superuser` by default, config `PLATFORM_OWNER_ROLES`) in the `codevertex` tenant (platform admin at `admin@codevertexafrica.com`). `admin` in `codevertex` is a tenant admin only (2026-12-02).
 
 **Payment gateway configuration** is owned by **treasury-api**; auth-api does not expose gateway CRUD. Use treasury-api for gateway list/create/update. Auth-ui redirects platform admins to treasury-ui (Codevertex Books).
 
@@ -321,8 +336,9 @@ After login, fetch permissions via `GET /api/v1/auth/me` or `GET /api/v1/users/m
 
 | Role | Access |
 |------|--------|
-| `super_admin` | Platform admin section (roles, all tenants); gateways → treasury-api/ui |
-| `admin` | Tenant admin section (users, settings, API keys) |
+| `is_platform_owner` (a `superuser` in `codevertex`) | Platform admin section (roles, all tenants); gateways → treasury-api/ui |
+| `admin` | Tenant admin section (users, settings, API keys); not a platform owner, also in `codevertex` |
+| holder of `auth.users.*` | Team tab, limited to the roles from `assignable-roles` |
 | `user` | Standard user features (profile, security) |
 
 ---

@@ -31,7 +31,9 @@ func TestRemoveTenantMemberWritesAuditEntry(t *testing.T) {
 	h := &AdminHandler{ent: client, logger: zap.NewNop(), auditor: audit.New(client, zap.NewNop())}
 
 	actorID := uuid.New()
-	claims := &token.Claims{IsPlatformOwner: true}
+	// A real platform owner's token carries the superuser role (platformowner), which lets them
+	// manage any member without the role catalogue.
+	claims := &token.Claims{IsPlatformOwner: true, Roles: []string{"superuser"}}
 	claims.Subject = actorID.String()
 	r := httptest.NewRequest(http.MethodDelete, "/", nil)
 	rc := chi.NewRouteContext()

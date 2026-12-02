@@ -30,6 +30,18 @@ type Config struct {
 	// services and accepts it on its internal routes. It is the secret of the platform App that
 	// carries the internal_service_key scope.
 	InternalServiceKey string `env:"INTERNAL_SERVICE_KEY"`
+	// PlatformOwnerRoles are the roles that make a member of the platform tenant ("codevertex") a
+	// platform owner (internal/platformowner). Only superuser accounts by default (owner decision
+	// 2026-12-02): "admin" in the platform tenant is a tenant admin, not a platform owner.
+	PlatformOwnerRoles []string `env:"PLATFORM_OWNER_ROLES" envSeparator:"," envDefault:"superuser,superusers"`
+	// TenantAuthPermissions are the auth.* permission codes an organisation sees in its own
+	// permission view (GET /admin/tenants/{id}/permissions) next to its plan's services. An entry
+	// ending in "." matches every code under it. Empty: the self-service codes plus team and
+	// profile management (handlers.defaultTenantAuthPermissions).
+	TenantAuthPermissions []string `env:"TENANT_AUTH_PERMISSIONS" envSeparator:","`
+	// RoleUseCases limits floor roles to the kinds of business that run that floor, as a JSON
+	// object {"role": ["use_case", ...]}. Empty keeps usecase.DefaultRoleUseCases.
+	RoleUseCases string `env:"ROLE_USE_CASES"`
 }
 
 // LegalConfig drives the effective-dated legal documents (owner 2026-11-14): how much notice a

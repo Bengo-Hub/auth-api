@@ -108,11 +108,26 @@ type PasswordPolicyData struct {
 // ListPermissionCatalogue returns all permissions grouped by service then module.
 // Codes are split on "." as {service}.{module}.{action}.
 func (s *Service) ListPermissionCatalogue(ctx context.Context) ([]PermissionGroup, error) {
-	perms, err := s.entClient.Permission.Query().
+	return PermissionCatalogue(ctx, s.entClient, nil)
+}
+
+// PermissionCatalogue returns the permissions keep accepts (nil keeps all), grouped by service then
+// module. The platform catalogue and each organisation's filtered view share it.
+func PermissionCatalogue(ctx context.Context, client *ent.Client, keep func(code string) bool) ([]PermissionGroup, error) {
+	all, err := client.Permission.Query().
 		Order(ent.Asc(permission.FieldCode)).
 		All(ctx)
 	if err != nil {
 		return nil, err
+	}
+	perms := all
+	if keep != nil {
+		perms = make([]*ent.Permission, 0, len(all))
+		for _, p := range all {
+			if keep(p.Code) {
+				perms = append(perms, p)
+			}
+		}
 	}
 	// service -> module -> []PermissionItem (preserve insertion order)
 	type modAcc struct {

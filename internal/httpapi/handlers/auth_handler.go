@@ -488,9 +488,9 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 			out["tenant_id"] = result.Tenant.ID.String()
 			out["tenant_slug"] = result.Tenant.Slug
 		}
-		// is_platform_owner requires an admin-tier role within the platform tenant,
-		// not mere presence there (e.g. tenant.Slug == "codevertex" alone) — a
-		// non-admin role (e.g. "COO") must not be granted platform-wide access.
+		// is_platform_owner requires a platform owner role (PLATFORM_OWNER_ROLES,
+		// superuser by default) within the platform tenant, not mere presence there:
+		// admin or a job role (e.g. "COO") must not be granted platform-wide access.
 		if h.service.IsPlatformOwner(r.Context(), result.User.ID) {
 			out["is_platform_owner"] = true
 		}
@@ -1105,10 +1105,10 @@ func (h *AuthHandler) Me(w http.ResponseWriter, r *http.Request) {
 
 	// Platform-owner status is re-derived fresh from the DB (not just the JWT
 	// claim) so a role change/downgrade takes effect immediately on the next
-	// /me call rather than waiting for token refresh. Requires an admin-tier
-	// role (admin/superuser) held specifically within the platform tenant
-	// ("codevertex") — mere presence in that tenant (e.g. role "COO") is not
-	// enough, and it is independent of which tenant is currently active.
+	// /me call rather than waiting for token refresh. Requires a platform owner
+	// role (PLATFORM_OWNER_ROLES, superuser by default) held specifically within
+	// the platform tenant ("codevertex"); admin or a job role there (e.g. "COO")
+	// is not enough, and it is independent of which tenant is currently active.
 	if isPlatformOwner {
 		out["is_platform_owner"] = true
 	}
