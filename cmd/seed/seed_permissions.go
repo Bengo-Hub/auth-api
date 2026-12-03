@@ -64,6 +64,11 @@ var servicePerms = map[string][]string{
 		"logistics.config.view", "logistics.config.manage",
 		"logistics.users.view", "logistics.users.manage",
 	},
+	// Notifications service. notifications-api checks the token's permissions before its own, so the
+	// codes its gates need must be issued here (item 23, 2026-12-03). The same codes as its
+	// notification permission seed (notifications-api internal/modules/rbac SystemRoles), except
+	// notifications.platform.providers: that one is superuser only, and superusers pass every gate.
+	"notifications": notificationsAdminPerms,
 	// Auth service (platform-level)
 	"auth": {
 		"auth.users.add", "auth.users.view", "auth.users.view_own",
@@ -105,12 +110,84 @@ var marketflowSelfService = []string{
 	"auth.notifications.view",
 }
 
+// notificationsSelfService is the auth.* self-service set of the notifications roles.
+var notificationsSelfService = []string{
+	"auth.profile.view", "auth.profile.change",
+	"auth.preferences.view", "auth.preferences.change",
+	"auth.notifications.view",
+}
+
+// notificationsAdminPerms is every notifications.* code a tenant role can hold: the
+// notifications_admin set of notifications-api (internal/modules/rbac/sso_catalogue.go).
+var notificationsAdminPerms = []string{
+	"notifications.notifications.add", "notifications.notifications.view", "notifications.notifications.view_own",
+	"notifications.notifications.change", "notifications.notifications.delete", "notifications.notifications.manage",
+	"notifications.templates.add", "notifications.templates.view", "notifications.templates.change",
+	"notifications.templates.delete", "notifications.templates.manage",
+	"notifications.providers.view", "notifications.providers.change", "notifications.providers.manage",
+	"notifications.billing.view", "notifications.billing.manage",
+	"notifications.delivery_logs.view", "notifications.delivery_logs.view_own", "notifications.delivery_logs.delete",
+	"notifications.config.view", "notifications.config.change", "notifications.config.manage",
+	"notifications.users.view", "notifications.users.view_own", "notifications.users.change", "notifications.users.manage",
+	"notifications.analytics.view", "notifications.analytics.manage",
+	"notifications.whatsapp_inbox.view", "notifications.whatsapp_inbox.reply",
+	"notifications.broadcasts.manage", "notifications.broadcasts.approve",
+}
+
+// notificationsOperatorPerms is notifications-api's operator role: send, templates, providers
+// (view and change), delivery logs, analytics, the WhatsApp inbox and broadcast drafts. No billing
+// changes, user management or broadcast approval.
+var notificationsOperatorPerms = []string{
+	"notifications.notifications.add", "notifications.notifications.view", "notifications.notifications.view_own",
+	"notifications.notifications.change",
+	"notifications.templates.add", "notifications.templates.view", "notifications.templates.change",
+	"notifications.templates.manage",
+	"notifications.providers.view", "notifications.providers.change",
+	"notifications.billing.view",
+	"notifications.delivery_logs.view", "notifications.delivery_logs.view_own",
+	"notifications.config.view",
+	"notifications.users.view", "notifications.users.view_own",
+	"notifications.analytics.view", "notifications.analytics.manage",
+	"notifications.whatsapp_inbox.view", "notifications.whatsapp_inbox.reply",
+	"notifications.broadcasts.manage",
+}
+
+// notificationsViewerPerms is notifications-api's viewer role: read only, own delivery history.
+var notificationsViewerPerms = []string{
+	"notifications.notifications.view_own", "notifications.templates.view", "notifications.providers.view",
+	"notifications.billing.view", "notifications.delivery_logs.view_own", "notifications.config.view",
+	"notifications.users.view_own", "notifications.analytics.view", "notifications.whatsapp_inbox.view",
+}
+
+// notificationsManagerPerms is notifications-api's legacy manager tier (identity.DefaultPermissions
+// for "manager", which it gives auth's manager role): everything but billing changes, user
+// management and broadcast approval.
+var notificationsManagerPerms = []string{
+	"notifications.notifications.view", "notifications.notifications.add", "notifications.notifications.manage",
+	"notifications.templates.view", "notifications.templates.manage",
+	"notifications.providers.view", "notifications.providers.manage",
+	"notifications.config.view", "notifications.config.manage",
+	"notifications.billing.view",
+	"notifications.analytics.view", "notifications.analytics.manage",
+	"notifications.whatsapp_inbox.view", "notifications.whatsapp_inbox.reply",
+	"notifications.broadcasts.manage",
+}
+
+// withPerms returns a new slice of base followed by extra (base is never changed).
+func withPerms(base []string, extra ...[]string) []string {
+	out := append([]string(nil), base...)
+	for _, e := range extra {
+		out = append(out, e...)
+	}
+	return out
+}
+
 // rolePerms maps each role name to its allowed permission codes.
 // superuser and admin receive all permissions (empty slice = all).
 var rolePerms = map[string][]string{
 	"superuser": {}, // all permissions (populated at seed time)
 	"admin":     {}, // all permissions (populated at seed time)
-	"manager": {
+	"manager": withPerms([]string{
 		// Ordering
 		"ordering.orders.add", "ordering.orders.view", "ordering.orders.change", "ordering.orders.manage",
 		"ordering.catalog.add", "ordering.catalog.view", "ordering.catalog.change", "ordering.catalog.manage",
@@ -125,6 +202,8 @@ var rolePerms = map[string][]string{
 		"auth.notifications.view",
 		"auth.users.view", "auth.users.change",
 	},
+		// Notifications: the legacy manager tier notifications-api gives this role.
+		notificationsManagerPerms),
 	"staff": {
 		// Ordering
 		"ordering.orders.add", "ordering.orders.view", "ordering.orders.change", "ordering.orders.manage",
@@ -340,7 +419,7 @@ var rolePerms = map[string][]string{
 	},
 	// viewer — read-only cross-service role for auditors, observers, and reporting users.
 	// Can view data across services but cannot create, modify, or delete anything.
-	"viewer": {
+	"viewer": withPerms([]string{
 		"ordering.orders.view", "ordering.catalog.view", "ordering.analytics.view",
 		"inventory.items.view", "inventory.stock.view", "inventory.recipes.view",
 		"inventory.warehouses.view",
@@ -348,6 +427,12 @@ var rolePerms = map[string][]string{
 		"auth.profile.view",
 		"auth.notifications.view",
 	},
+		// Notifications: read only, as notifications-api's own viewer role.
+		notificationsViewerPerms),
+	// Notifications roles (scope notifications). notifications-api pushes them through its role sync
+	// and checks the token's permissions first, so the codes are issued here.
+	"notifications_admin": withPerms(notificationsSelfService, notificationsAdminPerms),
+	"operator":            withPerms(notificationsSelfService, notificationsOperatorPerms),
 
 	// ─────────────────────────────────────────────────────────────────────────
 	// ERP service roles (erp-api: decomposed HR + internal-ops Django service).

@@ -118,9 +118,19 @@ var projectsRoles = map[string]string{
 	"client": "Projects client",
 }
 
+// notificationsRoles are notifications-api's staff roles (scope = notifications), named as its role
+// push names them (notifications-api internal/modules/rbac/sso_catalogue.go). Its viewer role is
+// auth's core viewer and keeps scope platform.
+var notificationsRoles = map[string]string{
+	"notifications_admin": "Notifications Admin",
+	"operator":            "Operator",
+}
+
 // roleScope infers a coarse scope grouping for a role code.
 func roleScope(code string) string {
 	switch {
+	case notificationsRoles[code] != "":
+		return "notifications"
 	case projectsRoles[code] != "":
 		return "projects"
 	case marketflowRoles[code] != "":
@@ -153,6 +163,9 @@ func roleDisplayName(code string) string {
 		return name
 	}
 	if name := projectsRoles[code]; name != "" {
+		return name
+	}
+	if name := notificationsRoles[code]; name != "" {
 		return name
 	}
 	parts := strings.Split(code, "_")

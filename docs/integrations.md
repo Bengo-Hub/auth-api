@@ -685,7 +685,8 @@ Team screens can offer it and the access resolver knows which service it belongs
 ```
 
 - `complete: true` means the list is the whole catalogue (startup and change syncs). Without it a
-  push only adds roles, as pos-api does when one custom role is created.
+  push only adds roles. Every Go service now pushes complete catalogues; pos-api re-pushes its whole
+  catalogue (custom roles included) when a custom role changes.
 - `permissions` and `customer` are optional. They are recorded with the push and never become
   `RolePermission` rows, so a push never changes what a JWT carries. auth's `CUSTOMER_ROLES`
   decides who is a customer; a role a service flags differently shows in the unused-role report.
@@ -706,14 +707,30 @@ Team screens can offer it and the access resolver knows which service it belongs
 | truload-backend | `truload_<role code>` for every active role except SUPERUSER and MIDDLEWARE_SERVICE; the transporter roles are customer roles | startup and every role change, bounded retries |
 | logistics-api | `logistics_admin`, `dispatcher`, `driver` | startup, bounded retries |
 | maskani-api | `maskani_*` (admin, manager, finance, sales, caretaker, security, viewer; owner, occupant, vendor and guard are customer roles) | startup, bounded retries |
-| pos-api, inventory-api, library-api, marketflow-api, hadia-api, erp-api | their own codes | startup (one attempt), pos also on a custom role create |
+| pos-api | every global system role except `admin` and `manager`, plus every tenant's custom role | startup and every custom role create, rename or delete, bounded retries |
+| inventory-api | `warehouse_manager`, `stock_clerk` | startup, bounded retries |
+| library-api | `library_admin`, `library_staff`, `library_member` (customer) | startup, bounded retries |
+| marketflow-api | `marketflow_admin`, `marketflow_member`, `marketflow_reviewer` | startup, bounded retries |
+| hadia-api | `hadia_admin`, `hadia_finance`, `hadia_support`, `hadia_staff` | startup, bounded retries |
+| erp-api | the built-in erp roles (`erp_admin`, `ceo`, `cto`, the HR, ICT, finance and operations roles, `staff`) | server startup (moved from `cmd/seed` on 2026-12-03), bounded retries |
+| notifications-api | `notifications_admin`, `operator` | startup, bounded retries |
+
+"Bounded retries" is the shared `internal/rolesync` package every Go service copies unchanged: 6
+attempts, 15 s per call, exponential backoff with equal jitter from 2 s capped at 2 minutes; 408,
+429, 5xx and network errors retry, other 4xx do not; after the last attempt an error is logged and
+startup never waits.
 
 ordering-backend and notifications-api decide access from the JWT's permissions first and only fall
 back to their own roles when the token carries none, so a role pushed without auth permission links
 would grant nothing there. ordering's access comes from the `ordering.*` codes auth's seed gives its
-roles; auth grants no `notifications.*` code, so only tenant admins and superusers pass
-notifications-api's permission gates today. Neither pushes. subscriptions-api's local roles gate no
-route, so it pushes nothing either.
+roles. Since 2026-12-03 (item 23) auth's seed does the same for notifications: `servicePerms`
+holds the `notifications.*` codes (all but the superuser-only `notifications.platform.providers`)
+and `rolePerms` grants them to `notifications_admin` (all), `operator` (send, templates, providers,
+delivery logs, analytics, inbox, broadcast drafts), `viewer` (read only) and `manager` (the legacy
+manager tier notifications-api gives that role). `admin` and `superuser` get every code as before.
+Broadcast approval, billing changes and user management stay with `notifications_admin` and
+`admin`. ordering does not push; subscriptions-api's local roles gate no route, so it pushes nothing
+either.
 
 **Clean-up, platform owners only:**
 - `GET /api/v1/admin/roles/unused` is the dry run. It lists, with their permission links:
