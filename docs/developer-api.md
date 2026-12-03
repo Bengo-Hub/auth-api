@@ -370,6 +370,11 @@ metadata `signup_service`, else config `CLIENT_SIGNUP_SERVICES` (`client=service
 `ordering-ui=ordering,codevertex-website=digitika,projects-portal=projects,hadia-ui=hadia`). The services
 resolver never gives a customer every service: a customer gets the recorded services, else only the
 services their roles back by scope or permission, and a role auth does not know gives nothing.
+Recorded services are bounded by the plan, except a tenant's own app: config `TENANT_APP_SERVICES`
+(default `hadia`) lists services that are one tenant's app rather than a platform service sold in
+plans, so Hadia customers keep `hadia` although Hadia runs on a treasury plan. A tenant admin may set
+a customer's services by hand (members `PUT`) without a staff role behind them; the plan, or the
+tenant-app list, still bounds them.
 `POST /api/v1/admin/customer-services/backfill` (platform owners only) records the service on existing
 customer memberships with none: from the person's first session in that tenant through a customer app,
 else from the tenant's phone signup services. It is a dry run unless `?apply=true`, takes an optional
@@ -389,6 +394,34 @@ backfill and its `auth.user` consumers, for example) decides "staff" like this:
 3. Never create an employee for a token or member whose `account_type` is `system`, whatever its roles.
 4. Customer roles are those in `CUSTOMER_ROLES` (default above). Do not keep a second hard-coded list;
    prefer the `kind` field, which already applies auth's list.
+
+### Service role sync and the unused-role clean-up (2026-12-03)
+
+A service pushes its whole role catalogue to `POST /api/v1/s2s/roles/sync` (`X-API-Key:
+{INTERNAL_SERVICE_KEY}`), at startup and after its roles change:
+
+```json
+{"service": "treasury", "complete": true, "roles": [
+  {"role_code": "treasury_accountant", "name": "Books accountant", "description": "...",
+   "scope": "treasury", "permissions": ["treasury.ledger.view"], "customer": false}]}
+```
+
+- Use a service-prefixed code whenever the local code is generic (`viewer`, `member`, `accountant`,
+  `cashier`, `admin`): auth role codes are global across services. Map the code back to the local
+  role in the service's SSO role mapper.
+- `permissions` and `customer` are recorded, never linked: a push does not change the JWT.
+- A core role (`CORE_ROLES`, default superuser, superusers, admin, manager, staff, member, customer,
+  developer, viewer, client, guest) and a role another scope owns are kept as they are and returned
+  in `conflicts`.
+- Retry with exponential backoff and jitter, a timeout per call and a bounded number of attempts;
+  never block startup. The Go services share `internal/rolesync` (identical copies).
+
+Platform owners only (a platform owner's session; an admin-scoped service token is refused):
+
+| Method | Path | What it does |
+|---|---|---|
+| GET | `/api/v1/admin/roles/unused` | Dry run: `unused`, `seed_only` and `pending_service_sync` roles with their permission codes, each service's last push (`services`), `customer_mismatches` and `protected_roles`. Changes nothing. |
+| POST | `/api/v1/admin/roles/unused/delete` | Body `{"role_codes": ["..."]}` (at most 200). Deletes the roles and their `RolePermission` rows in one transaction, only when every code is in `unused` at that moment. Otherwise 409 `roles_not_deletable` with `details.refused[]` (`role_code`, `reason`: `protected`, `held`, `declared_by_service`, `declared_by_auth_seed`, `service_never_synced`, `not_found`, `not_unused`, `invalid_code`, `duplicate_code`) and nothing is deleted. Audited per role as `auth.role.deleted_unused`. |
 
 ## App Management (S2S Tokens)
 

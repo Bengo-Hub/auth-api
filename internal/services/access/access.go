@@ -256,11 +256,43 @@ func customerServices(memberRoles, assigned []string, plan Entitlement, roles ma
 		if s == All {
 			continue
 		}
-		if plan.All || Allows(plan.Tags, s) {
+		if plan.All || Allows(plan.Tags, s) || IsTenantApp(s) {
 			out = append(out, s)
 		}
 	}
 	return normalize(out)
+}
+
+// tenantApps are services that are one tenant's own app (Hadia's gift registry) rather than a
+// platform service sold in plans: a customer's signup service among them is never filtered by the
+// plan (Hadia runs on a treasury plan whose tags never include "hadia"). Config TENANT_APP_SERVICES.
+var (
+	tenantAppsMu sync.RWMutex
+	tenantApps   = map[string]bool{"hadia": true}
+)
+
+// SetTenantAppServices replaces the tenant-app service list (config TENANT_APP_SERVICES). An empty
+// list keeps the default.
+func SetTenantAppServices(list []string) {
+	m := map[string]bool{}
+	for _, s := range list {
+		if s = strings.ToLower(strings.TrimSpace(s)); s != "" {
+			m[s] = true
+		}
+	}
+	if len(m) == 0 {
+		return
+	}
+	tenantAppsMu.Lock()
+	tenantApps = m
+	tenantAppsMu.Unlock()
+}
+
+// IsTenantApp reports whether service is a tenant's own app, never gated by a plan.
+func IsTenantApp(service string) bool {
+	tenantAppsMu.RLock()
+	defer tenantAppsMu.RUnlock()
+	return tenantApps[strings.ToLower(strings.TrimSpace(service))]
 }
 
 // roleServices returns the services the member's roles cover by scope or permission. With

@@ -10,6 +10,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/bengobox/auth-api/internal/ent"
+	"github.com/bengobox/auth-api/internal/memberkind"
 	"github.com/bengobox/auth-api/internal/services/access"
 )
 
@@ -55,7 +56,7 @@ func (h *AdminHandler) checkMemberServices(r *http.Request, tenantID uuid.UUID, 
 		}
 		var outside []string
 		for _, s := range clean {
-			if !inPlan[s] {
+			if !inPlan[s] && !access.IsTenantApp(s) {
 				outside = append(outside, s)
 			}
 		}
@@ -64,6 +65,11 @@ func (h *AdminHandler) checkMemberServices(r *http.Request, tenantID uuid.UUID, 
 				"Your plan does not include: " + strings.Join(outside, ", ") + ".",
 				map[string]any{"services": outside}}
 		}
+	}
+	// A customer's services are where they signed up (a student in Digitika, a buyer in
+	// Ordering): customers hold no staff role there, so only the plan bounds them.
+	if len(roles) > 0 && memberkind.AllCustomerRoles(roles) {
+		return clean, nil
 	}
 	unbacked, err := h.access.UnbackedServices(ctx, roles, clean)
 	if err != nil {
@@ -133,7 +139,7 @@ func (h *AdminHandler) grantMemberService(ctx context.Context, m *ent.TenantMemb
 		return m
 	}
 	plan, err := h.access.Plan(ctx, m.TenantID)
-	if err != nil || (!plan.All && !access.Allows(plan.Tags, service)) {
+	if err != nil || (!plan.All && !access.Allows(plan.Tags, service) && !access.IsTenantApp(service)) {
 		return m
 	}
 	updated, err := m.Update().SetServices(normalizeServices(append(append([]string{}, current...), service))).Save(ctx)

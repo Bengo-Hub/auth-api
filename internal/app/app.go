@@ -217,6 +217,7 @@ func New(ctx context.Context, cfg *config.Config, logger *zap.Logger) (*App, err
 		roleUseCases = usecase.DefaultRoleUseCases
 	}
 	adminHandler.SetRoleUseCases(roleUseCases)
+	access.SetTenantAppServices(cfg.TenantAppServices)
 	adminHandler.SetDB(sqlDB)
 	// Tenant logos and service icons on the shared object storage (httpware/objectstore). Logos
 	// still inline as data: URIs are moved once in the background (a no-op once none remain).

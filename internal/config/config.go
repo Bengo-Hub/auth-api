@@ -42,6 +42,9 @@ type Config struct {
 	// RoleUseCases limits floor roles to the kinds of business that run that floor, as a JSON
 	// object {"role": ["use_case", ...]}. Empty keeps usecase.DefaultRoleUseCases.
 	RoleUseCases string `env:"ROLE_USE_CASES"`
+	// TenantAppServices are services that are one tenant's own app (Hadia's gift registry), not a
+	// platform service sold in plans: a customer's signup service among them is never plan-gated.
+	TenantAppServices []string `env:"TENANT_APP_SERVICES" envSeparator:"," envDefault:"hadia"`
 	// CustomerRoles are the roles of people a tenant serves, not its staff (internal/memberkind): a
 	// membership holding only these is a customer. One list drives the member kind, the staff role
 	// pickers and the access rules.
