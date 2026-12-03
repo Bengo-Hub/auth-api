@@ -495,6 +495,41 @@ type ServiceRoleInput struct {
 	Name        string
 	Description string
 	Scope       string
+	// Permissions are the service's own permission codes for the role. They are recorded with the
+	// push (RecordServiceRoleSync) and never turned into RolePermission rows: the service resolves
+	// its own permissions, and the JWT stays as it is.
+	Permissions []string
+	// Customer marks a customer-facing role. auth's CUSTOMER_ROLES decides; a disagreement shows in
+	// the unused-role report.
+	Customer bool
+}
+
+// ServiceRoleConflict is a pushed role auth kept as it was, because another scope owns it or it is
+// a core role.
+type ServiceRoleConflict struct {
+	RoleCode    string `json:"role_code"`
+	PushedScope string `json:"pushed_scope"`
+	OwnerScope  string `json:"owner_scope"`
+	Reason      string `json:"reason"`
+}
+
+// scopeConflict reports why a push of code with scope pushed may not change the existing row, or "".
+// A core role is never changed by a push; a role owned by another service scope keeps its owner. An
+// unscoped or "platform" non-core role may be claimed by the service (the long-standing behaviour).
+func scopeConflict(code, existingScope, pushed string) string {
+	existingScope = strings.TrimSpace(existingScope)
+	if IsCoreRole(code) {
+		// A core role already scoped to this very service (projects' client) is that service's to
+		// describe; every other core role stays as auth seeds it.
+		if pushed != "" && pushed != "platform" && existingScope == pushed {
+			return ""
+		}
+		return "core_role"
+	}
+	if pushed == "" || existingScope == "" || existingScope == "platform" || existingScope == pushed {
+		return ""
+	}
+	return "owned_by_other_scope"
 }
 
 // SyncServiceRoles idempotently UPSERTs the supplied service roles into the auth
@@ -502,11 +537,16 @@ type ServiceRoleInput struct {
 // existing role row is updated in place (name/description/scope), and is_system is
 // PRESERVED on existing rows. Returns the number of roles synced (created+updated).
 //
+// A core role (CORE_ROLES, wildcard and platform owner roles) and a role another service scope
+// owns are left exactly as they are and returned as conflicts: erp once re-tagged the core staff
+// role to scope erp on every start. They still count as synced, since the service does use them.
+//
 // Idempotency proof: each role is resolved by its UNIQUE role_code; a found row is
 // updated (no insert), a missing row is created. Re-running with the same payload
 // is a no-op beyond touching updated_at, so repeated S2S calls cannot duplicate roles.
-func (s *Service) SyncServiceRoles(ctx context.Context, roles []ServiceRoleInput) (int, error) {
+func (s *Service) SyncServiceRoles(ctx context.Context, roles []ServiceRoleInput) (int, []ServiceRoleConflict, error) {
 	synced := 0
+	var conflicts []ServiceRoleConflict
 	for _, in := range roles {
 		code := strings.TrimSpace(in.RoleCode)
 		if code == "" {
@@ -519,13 +559,18 @@ func (s *Service) SyncServiceRoles(ctx context.Context, roles []ServiceRoleInput
 		existing, err := s.entClient.Role.Query().Where(role.RoleCodeEQ(code)).Only(ctx)
 		switch {
 		case err == nil:
+			if reason := scopeConflict(code, existing.Scope, strings.TrimSpace(in.Scope)); reason != "" {
+				conflicts = append(conflicts, ServiceRoleConflict{RoleCode: code, PushedScope: in.Scope,
+					OwnerScope: existing.Scope, Reason: reason})
+				break
+			}
 			// Update-in-place: preserve is_system, refresh metadata + scope.
 			upd := existing.Update().SetName(name).SetDescription(in.Description)
 			if in.Scope != "" {
 				upd.SetScope(in.Scope)
 			}
 			if _, err := upd.Save(ctx); err != nil {
-				return synced, fmt.Errorf("update role %q: %w", code, err)
+				return synced, conflicts, fmt.Errorf("update role %q: %w", code, err)
 			}
 		case ent.IsNotFound(err):
 			create := s.entClient.Role.Create().
@@ -542,14 +587,14 @@ func (s *Service) SyncServiceRoles(ctx context.Context, roles []ServiceRoleInput
 					synced++
 					continue
 				}
-				return synced, fmt.Errorf("create role %q: %w", code, err)
+				return synced, conflicts, fmt.Errorf("create role %q: %w", code, err)
 			}
 		default:
-			return synced, fmt.Errorf("query role %q: %w", code, err)
+			return synced, conflicts, fmt.Errorf("query role %q: %w", code, err)
 		}
 		synced++
 	}
-	return synced, nil
+	return synced, conflicts, nil
 }
 
 // ─── Audit logs ───────────────────────────────────────────────────────────────

@@ -3,11 +3,14 @@ package main
 import (
 	"context"
 	"log"
+	"sort"
 	"strings"
+	"time"
 
 	"github.com/bengobox/auth-api/internal/ent"
 	"github.com/bengobox/auth-api/internal/ent/passwordpolicy"
 	"github.com/bengobox/auth-api/internal/ent/role"
+	"github.com/bengobox/auth-api/internal/rolesync"
 )
 
 // wildcardRoles are the all-permissions roles whose permission set must never be
@@ -201,7 +204,32 @@ func seedRolesCatalogue(ctx context.Context, client *ent.Client) error {
 		}
 		log.Printf("  ✓ Role catalogue entry: %s (scope=%s)", code, scope)
 	}
+	recordSeedDeclaration(ctx, client)
 	return nil
+}
+
+// recordSeedDeclaration records the seed's own catalogue as service rolesync.SeedService, so the
+// unused-role report (GET /api/v1/admin/roles/unused) can tell a role auth seeds (it would come back
+// on the next start if deleted) from one nobody declares. Best effort: a failure is only logged.
+func recordSeedDeclaration(ctx context.Context, client *ent.Client) {
+	codes := make([]string, 0, len(rolePerms))
+	for code := range rolePerms {
+		codes = append(codes, code)
+	}
+	sort.Strings(codes)
+	decl := rolesync.Declaration{Service: rolesync.SeedService, Complete: true, SyncedAt: time.Now().UTC()}
+	for _, code := range codes {
+		decl.Roles = append(decl.Roles, rolesync.DeclaredRole{Code: code, Scope: roleScope(code)})
+	}
+	if err := client.AuditLog.Create().
+		SetAction(rolesync.ActionServiceSynced).
+		SetResourceType(rolesync.ResourceType).
+		SetResourceID(rolesync.SeedService).
+		SetOccurredAt(decl.SyncedAt).
+		SetContext(decl.Context()).
+		Exec(ctx); err != nil {
+		log.Printf("  ⚠️  record seed role declaration: %v", err)
+	}
 }
 
 // seedDefaultPasswordPolicy ensures a single platform-wide PasswordPolicy row

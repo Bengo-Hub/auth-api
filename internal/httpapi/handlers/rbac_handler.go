@@ -9,6 +9,7 @@ import (
 	"github.com/Bengo-Hub/pagination"
 	"github.com/bengobox/auth-api/internal/audit"
 	authmiddleware "github.com/bengobox/auth-api/internal/httpapi/middleware"
+	"github.com/bengobox/auth-api/internal/rolesync"
 	"github.com/bengobox/auth-api/internal/services/auth"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -305,24 +306,37 @@ func (h *RBACHandler) SetRolePermissions(w http.ResponseWriter, r *http.Request)
 
 // ─── Service-role registry (S2S) ──────────────────────────────────────────────
 
+// syncServiceRolesRequest is the body services send. Complete says the list is the service's whole
+// catalogue (a startup or change sync); without it the push only adds roles (one new custom role).
+// Permissions and Customer are optional and recorded with the push; older clients omit them.
 type syncServiceRolesRequest struct {
-	Service string `json:"service"`
-	Roles   []struct {
-		RoleCode    string `json:"role_code"`
-		Name        string `json:"name"`
-		Description string `json:"description"`
-		Scope       string `json:"scope"`
+	Service  string `json:"service"`
+	Complete bool   `json:"complete"`
+	Roles    []struct {
+		RoleCode    string   `json:"role_code"`
+		Name        string   `json:"name"`
+		Description string   `json:"description"`
+		Scope       string   `json:"scope"`
+		Permissions []string `json:"permissions"`
+		Customer    bool     `json:"customer"`
 	} `json:"roles"`
 }
 
 // SyncServiceRoles idempotently upserts an owning service's role catalogue into
 // the auth role registry. Gated by INTERNAL_SERVICE_KEY (X-API-Key) at the router,
 // so there is no JWT-admin check here. Idempotent by role_code (no duplicates).
+// Each push is recorded (service, roles, permissions, customer flags, time) for the unused-role
+// report. A core role or a role another scope owns is left as it is and listed in conflicts.
 // POST /api/v1/s2s/roles/sync
 func (h *RBACHandler) SyncServiceRoles(w http.ResponseWriter, r *http.Request) {
 	var req syncServiceRolesRequest
 	if err := decodeJSON(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_request", "invalid payload", nil)
+		return
+	}
+	service := strings.ToLower(strings.TrimSpace(req.Service))
+	if service == rolesync.SeedService {
+		writeError(w, http.StatusBadRequest, "invalid_request", "service name is reserved", nil)
 		return
 	}
 	in := make([]auth.ServiceRoleInput, 0, len(req.Roles))
@@ -338,20 +352,43 @@ func (h *RBACHandler) SyncServiceRoles(w http.ResponseWriter, r *http.Request) {
 			scope = strings.TrimSpace(req.Service)
 		}
 		in = append(in, auth.ServiceRoleInput{
-			RoleCode:    role.RoleCode,
+			RoleCode:    strings.TrimSpace(role.RoleCode),
 			Name:        role.Name,
 			Description: role.Description,
 			Scope:       scope,
+			Permissions: role.Permissions,
+			Customer:    role.Customer,
 		})
 	}
-	synced, err := h.svc.SyncServiceRoles(r.Context(), in)
+	synced, conflicts, err := h.svc.SyncServiceRoles(r.Context(), in)
 	if err != nil {
-		h.logger.Error("sync service roles", zap.String("service", req.Service), zap.Error(err))
+		h.logger.Error("sync service roles", zap.String("service", service), zap.Error(err))
 		writeError(w, http.StatusInternalServerError, "server_error", "failed to sync roles", nil)
 		return
 	}
-	h.logger.Info("service roles synced", zap.String("service", req.Service), zap.Int("count", synced))
-	writeJSON(w, http.StatusOK, map[string]any{"synced": true, "count": synced})
+	decl := rolesync.Declaration{Service: service, Complete: req.Complete, SyncedAt: time.Now().UTC()}
+	for _, role := range in {
+		decl.Roles = append(decl.Roles, rolesync.DeclaredRole{Code: role.RoleCode, Scope: role.Scope,
+			Customer: role.Customer, Permissions: role.Permissions})
+	}
+	for _, c := range conflicts {
+		decl.Conflicts = append(decl.Conflicts, c.RoleCode+": "+c.Reason+" (owner scope "+c.OwnerScope+")")
+		h.logger.Warn("service role kept as is", zap.String("service", service), zap.String("role_code", c.RoleCode),
+			zap.String("pushed_scope", c.PushedScope), zap.String("owner_scope", c.OwnerScope), zap.String("reason", c.Reason))
+	}
+	if service == "" {
+		// Nothing to record it under; the roles are synced all the same.
+		h.logger.Warn("service roles pushed without a service name; push not recorded")
+	} else if err := h.svc.RecordServiceRoleSync(r.Context(), decl); err != nil {
+		// The roles are synced; only the record is missing, and the next push writes it.
+		h.logger.Warn("record service role sync", zap.String("service", service), zap.Error(err))
+	}
+	if conflicts == nil {
+		conflicts = []auth.ServiceRoleConflict{}
+	}
+	h.logger.Info("service roles synced", zap.String("service", service), zap.Int("count", synced),
+		zap.Bool("complete", req.Complete), zap.Int("conflicts", len(conflicts)))
+	writeJSON(w, http.StatusOK, map[string]any{"synced": true, "count": synced, "conflicts": conflicts})
 }
 
 // ─── Audit logs ───────────────────────────────────────────────────────────────

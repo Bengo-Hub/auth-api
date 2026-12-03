@@ -666,6 +666,70 @@ func (h *WebhookHandler) HandleAuthUserCreated(ctx context.Context, event AuthUs
 
 ---
 
+## Service role catalogues (2026-12-03)
+
+Each service owns its roles and permissions. auth keeps a copy of each role (a `Role` row), so the
+Team screens can offer it and the access resolver knows which service it belongs to.
+
+**Push:** `POST /api/v1/s2s/roles/sync` with `X-API-Key: {INTERNAL_SERVICE_KEY}`.
+
+```json
+{
+  "service": "projects",
+  "complete": true,
+  "roles": [
+    {"role_code": "project_manager", "name": "Project manager", "description": "Runs projects",
+     "scope": "projects", "permissions": ["projects.tasks.manage"], "customer": false}
+  ]
+}
+```
+
+- `complete: true` means the list is the whole catalogue (startup and change syncs). Without it a
+  push only adds roles, as pos-api does when one custom role is created.
+- `permissions` and `customer` are optional. They are recorded with the push and never become
+  `RolePermission` rows, so a push never changes what a JWT carries. auth's `CUSTOMER_ROLES`
+  decides who is a customer; a role a service flags differently shows in the unused-role report.
+- The upsert is by `role_code`, so a repeated push creates nothing. A core role (`CORE_ROLES`, the
+  wildcard roles, the platform owner roles) and a role another service scope already owns are left
+  as they are and come back in `conflicts`. erp-api's push used to re-tag the core `staff` role to
+  scope erp on every start.
+- The answer is `{"synced": true, "count": n, "conflicts": [...]}`.
+- Each push is recorded as an audit row (`auth.roles.service_synced`, resource `service`, id the
+  service). auth's own seed records its catalogue the same way as `auth-seed`.
+
+**Who pushes, and when:**
+
+| Service | SSO codes | Trigger |
+|---|---|---|
+| projects-api | `projects_admin`, `project_manager`, `projects_member`, `projects_viewer`, `client` (customer) | startup, bounded retries |
+| treasury-api (Books) | `finance_admin`, `treasury_accountant`, `treasury_cashier`, `treasury_approver`, `treasury_viewer` | startup, bounded retries |
+| truload-backend | `truload_<role code>` for every active role except SUPERUSER and MIDDLEWARE_SERVICE; the transporter roles are customer roles | startup and every role change, bounded retries |
+| logistics-api | `logistics_admin`, `dispatcher`, `driver` | startup, bounded retries |
+| maskani-api | `maskani_*` (admin, manager, finance, sales, caretaker, security, viewer; owner, occupant, vendor and guard are customer roles) | startup, bounded retries |
+| pos-api, inventory-api, library-api, marketflow-api, hadia-api, erp-api | their own codes | startup (one attempt), pos also on a custom role create |
+
+ordering-backend and notifications-api decide access from the JWT's permissions first and only fall
+back to their own roles when the token carries none, so a role pushed without auth permission links
+would grant nothing there. ordering's access comes from the `ordering.*` codes auth's seed gives its
+roles; auth grants no `notifications.*` code, so only tenant admins and superusers pass
+notifications-api's permission gates today. Neither pushes. subscriptions-api's local roles gate no
+route, so it pushes nothing either.
+
+**Clean-up, platform owners only:**
+- `GET /api/v1/admin/roles/unused` is the dry run. It lists, with their permission links:
+  - `unused`: no service declares the role in its latest sync, no membership holds it (any
+    status), no tenant or OAuth client hands it out as `self_signup_role`, and it is not protected
+    (`CORE_ROLES`, `CUSTOMER_ROLES`, `PLATFORM_OWNER_ROLES`, wildcard roles);
+  - `seed_only`: only auth's seed declares it; remove it from `cmd/seed` first, or it comes back;
+  - `pending_service_sync`: scoped to a service that has never pushed, so it is not deletable yet.
+  It also lists each service's last push, conflicts and customer-flag mismatches.
+- `POST /api/v1/admin/roles/unused/delete` with `{"role_codes": [...]}` deletes those roles and
+  their `RolePermission` rows in one transaction. Every code must be in `unused` at that moment;
+  otherwise nothing is deleted and the 409 names each refused code and its reason. Each deleted role
+  is audited as `auth.role.deleted_unused` with the permission codes it had.
+
+---
+
 ## Tenant Backups (SSO client area)
 
 Tenant admins back up their data from the SSO client area (2026-10-18). Decisions: on demand only

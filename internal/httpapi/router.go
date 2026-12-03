@@ -659,6 +659,10 @@ func NewRouter(deps RouterDeps) http.Handler {
 					r.Route("/roles", func(r chi.Router) {
 						r.Get("/", deps.RBACHandler.ListRoles)
 						r.Post("/", deps.RBACHandler.CreateRole)
+						// Role clean-up (role_cleanup.go), platform owners only: the dry run, then
+						// the delete of an explicit list the dry run still calls unused.
+						r.Get("/unused", deps.RBACHandler.UnusedRoles)
+						r.Post("/unused/delete", deps.RBACHandler.DeleteUnusedRoles)
 						r.Route("/{role_code}", func(r chi.Router) {
 							r.Get("/", deps.RBACHandler.GetRole)
 							r.Put("/", deps.RBACHandler.UpdateRole)
