@@ -195,6 +195,8 @@ type AuthHandlers struct {
 	// in the tenant, and the permission catalogue filtered to the tenant's plan.
 	AdminAssignableRoles   http.HandlerFunc
 	AdminTenantPermissions http.HandlerFunc
+	// AdminBackfillCustomerServices records existing customers' signup service (dry run by default).
+	AdminBackfillCustomerServices http.HandlerFunc
 	// S2SListTenantUsers lists a tenant's active members for S2S callers (X-API-Key).
 	S2SListTenantUsers http.HandlerFunc
 	// S2STenantBillingContact answers which phone a tenant's billing messages go to.
@@ -621,6 +623,10 @@ func NewRouter(deps RouterDeps) http.Handler {
 						}
 					})
 				}
+				// Customer signup service backfill (platform owners only; dry run unless ?apply=true).
+				if deps.AuthHandlers.AdminBackfillCustomerServices != nil {
+					r.Post("/customer-services/backfill", deps.AuthHandlers.AdminBackfillCustomerServices)
+				}
 				// Platform database backups (platform admins only): the CronJob's pg_dumpall files.
 				r.Get("/backups", deps.AuthHandlers.ListBackups)
 				r.Get("/backups/{filename}", deps.AuthHandlers.DownloadBackup)
@@ -640,6 +646,8 @@ func NewRouter(deps RouterDeps) http.Handler {
 							r.Post("/reset-password", deps.UserHandler.AdminResetPassword)
 							r.Post("/send-password-reset", deps.UserHandler.AdminSendPasswordResetEmail)
 							r.Post("/mfa-enforcement", deps.UserHandler.AdminSetMfaEnforcement)
+							// System account flag (platform owners only, audited): never a tenant's staff.
+							r.Patch("/account-type", deps.UserHandler.AdminSetAccountType)
 							// A lost authenticator: platform owners only, audited, ends every session.
 							r.Post("/mfa-reset", deps.RBACHandler.ResetUserMFA)
 						})
@@ -873,6 +881,11 @@ func NewRouter(deps RouterDeps) http.Handler {
 			// injected platform claims; {tenant_id} must be the tenant UUID.
 			if deps.AuthHandlers.AddTenantMember != nil {
 				r.Post("/api/v1/s2s/tenants/{tenant_id}/members", s2sPlatformClaims(deps.AuthHandlers.AddTenantMember))
+			}
+			// S2S member list: the JWT-admin list (paged, with kind and account_type per member and
+			// the ?kind=staff|customer|system|all filter), for services that page through members.
+			if deps.AuthHandlers.ListTenantMembers != nil {
+				r.Get("/api/v1/s2s/tenants/{tenant_id}/members", s2sPlatformClaims(deps.AuthHandlers.ListTenantMembers))
 			}
 			// The outlets a manager is limited to, for services that sign their own PIN sessions.
 			if deps.AuthHandlers.S2SMemberOutletLimit != nil {

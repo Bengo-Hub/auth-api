@@ -26,6 +26,7 @@ import (
 	"github.com/bengobox/auth-api/internal/ent/user"
 	"github.com/bengobox/auth-api/internal/ent/userphone"
 	authmiddleware "github.com/bengobox/auth-api/internal/httpapi/middleware"
+	"github.com/bengobox/auth-api/internal/memberkind"
 	"github.com/bengobox/auth-api/internal/modules/tenantbackup"
 	"github.com/bengobox/auth-api/internal/password"
 	"github.com/bengobox/auth-api/internal/pkg/imageutil"
@@ -2221,7 +2222,7 @@ func (h *AdminHandler) AddTenantMember(w http.ResponseWriter, r *http.Request) {
 	var services []string
 	if req.Services != nil {
 		var serr *memberServicesError
-		if services, serr = h.checkMemberServices(r.Context(), tenantID, req.Roles, req.Services); serr != nil {
+		if services, serr = h.checkMemberServices(r, tenantID, req.Roles, req.Services); serr != nil {
 			writeMemberServicesError(w, serr)
 			return
 		}
@@ -2589,7 +2590,8 @@ func (h *AdminHandler) provisionMemberPIN(ctx context.Context, tenantID, userID 
 
 // ListTenantMembers lists all members of a tenant.
 // GET /api/v1/admin/tenants/{tenant_id}/members
-// Query params: page, limit, search (email/name), role, status
+// Query params: page, limit, search (email/name), role, status, kind (staff, customer, system or
+// all; default all). Each member carries kind and account_type (memberkind).
 func (h *AdminHandler) ListTenantMembers(w http.ResponseWriter, r *http.Request) {
 	tenantIDStr := chi.URLParam(r, "tenant_id")
 	tenantID, err := uuid.Parse(tenantIDStr)
@@ -2601,6 +2603,11 @@ func (h *AdminHandler) ListTenantMembers(w http.ResponseWriter, r *http.Request)
 	// members has to see them first).
 	if !requireTenantPermission(r, tenantID, permUsersView) {
 		writeError(w, http.StatusForbidden, "forbidden", "You need permission to view team members.", nil)
+		return
+	}
+	kindFilter, ok := memberkind.ParseFilter(r.URL.Query().Get("kind"))
+	if !ok {
+		writeError(w, http.StatusBadRequest, "invalid_request", "kind must be staff, customer, system or all", nil)
 		return
 	}
 
@@ -2674,8 +2681,11 @@ func (h *AdminHandler) ListTenantMembers(w http.ResponseWriter, r *http.Request)
 		Email             string   `json:"email,omitempty"`
 		Name              string   `json:"name,omitempty"`
 		AvatarURL         string   `json:"avatar_url,omitempty"`
-		CreatedAt         string   `json:"created_at"`
-		UpdatedAt         string   `json:"updated_at"`
+		// Kind is staff, customer or system; AccountType is system or person (memberkind).
+		Kind        string `json:"kind"`
+		AccountType string `json:"account_type"`
+		CreatedAt   string `json:"created_at"`
+		UpdatedAt   string `json:"updated_at"`
 	}
 
 	all := make([]memberEntry, 0, len(members))
@@ -2688,6 +2698,15 @@ func (h *AdminHandler) ListTenantMembers(w http.ResponseWriter, r *http.Request)
 			}
 		}
 
+		accountType := memberkind.AccountTypePerson
+		if u, ok := userMap[m.UserID]; ok {
+			accountType = memberkind.AccountType(u.Profile)
+		}
+		kind := memberkind.Kind(accountType, m.Roles)
+		if !memberkind.Matches(kindFilter, kind) {
+			continue
+		}
+
 		roles := m.Roles
 		if roles == nil {
 			roles = []string{"member"}
@@ -2698,6 +2717,8 @@ func (h *AdminHandler) ListTenantMembers(w http.ResponseWriter, r *http.Request)
 			outletIDStr = &s
 		}
 		entry := memberEntry{
+			Kind:              kind,
+			AccountType:       accountType,
 			ID:                m.ID.String(),
 			UserID:            m.UserID.String(),
 			TenantID:          m.TenantID.String(),
@@ -2762,13 +2783,6 @@ func (h *AdminHandler) ListTenantMembers(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, pagination.NewResponse(all[start:end], total, pg))
 }
 
-// S2SListTenantUsers lists a tenant's active members for service-to-service callers.
-// GET /api/v1/s2s/{tenant}/users  (auth: INTERNAL_SERVICE_KEY via X-API-Key middleware)
-//
-// {tenant} accepts either the tenant UUID or its slug. Returns active memberships only,
-// as [{id,email,name,roles,outlet_id}] where id is the auth user id. Reuses the same
-// TenantMembership + User read path as the JWT-admin ListTenantMembers. erp-api's
-// employee backfill consumes this to project auth users into employees.
 // S2SUserEmailVerification returns the computed email-verification enforcement state for a
 // user (verified, is_placeholder, strict, stage, days_until_disable, wait_seconds, ...) so a
 // downstream service's /auth/me can forward the SAME block auth-api's own /me returns, giving
@@ -2878,10 +2892,24 @@ func (h *AdminHandler) S2SMFAVerify(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"valid": ok, "mfa_required": true})
 }
 
+// S2SListTenantUsers lists a tenant's active members for service-to-service callers.
+// GET /api/v1/s2s/{tenant}/users  (auth: INTERNAL_SERVICE_KEY via X-API-Key middleware)
+//
+// {tenant} accepts either the tenant UUID or its slug. Returns active memberships only,
+// as [{id,email,name,roles,outlet_id,kind,account_type}] where id is the auth user id. Reuses the
+// same TenantMembership + User read path as the JWT-admin ListTenantMembers. erp-api's
+// employee backfill consumes this to project auth users into employees: with ?kind=staff it gets
+// staff only, never customers or system accounts (docs/developer-api.md, "Staff, customers and
+// system accounts").
 func (h *AdminHandler) S2SListTenantUsers(w http.ResponseWriter, r *http.Request) {
 	tenantRef := strings.TrimSpace(chi.URLParam(r, "tenant"))
 	if tenantRef == "" {
 		writeError(w, http.StatusBadRequest, "invalid_request", "tenant is required", nil)
+		return
+	}
+	kindFilter, ok := memberkind.ParseFilter(r.URL.Query().Get("kind"))
+	if !ok {
+		writeError(w, http.StatusBadRequest, "invalid_request", "kind must be staff, customer, system or all", nil)
 		return
 	}
 
@@ -2939,12 +2967,23 @@ func (h *AdminHandler) S2SListTenantUsers(w http.ResponseWriter, r *http.Request
 		Services []string `json:"services,omitempty"`
 		// Status is the membership status (active, suspended, invited); sent with ?status=all.
 		Status string `json:"status,omitempty"`
+		// Kind is staff, customer or system; AccountType is system or person (memberkind).
+		Kind        string `json:"kind"`
+		AccountType string `json:"account_type"`
 	}
 	// ?service=pos lists only the members that service should keep (access rules); a member
 	// whose services are unknown is kept, so a lookup failure never hides anyone.
 	serviceFilter := strings.TrimSpace(r.URL.Query().Get("service"))
 	out := make([]s2sUser, 0, len(members))
 	for _, m := range members {
+		accountType := memberkind.AccountTypePerson
+		if u, ok := userMap[m.UserID]; ok {
+			accountType = memberkind.AccountType(u.Profile)
+		}
+		kind := memberkind.Kind(accountType, m.Roles)
+		if !memberkind.Matches(kindFilter, kind) {
+			continue
+		}
 		services := h.effectiveMemberServices(r.Context(), m)
 		if serviceFilter != "" && services != nil && !access.Allows(services, serviceFilter) {
 			continue
@@ -2958,7 +2997,8 @@ func (h *AdminHandler) S2SListTenantUsers(w http.ResponseWriter, r *http.Request
 			s := m.OutletID.String()
 			outletIDStr = &s
 		}
-		entry := s2sUser{ID: m.UserID.String(), Roles: roles, OutletID: outletIDStr, Services: services}
+		entry := s2sUser{ID: m.UserID.String(), Roles: roles, OutletID: outletIDStr, Services: services,
+			Kind: kind, AccountType: accountType}
 		if allStatuses {
 			entry.Status = m.Status
 		}
@@ -3050,7 +3090,7 @@ func (h *AdminHandler) UpdateTenantMember(w http.ResponseWriter, r *http.Request
 	case req.ServicesFollowRoles:
 		upd = upd.ClearServices()
 	case req.Services != nil:
-		services, serr := h.checkMemberServices(r.Context(), tenantID, memberRoles, *req.Services)
+		services, serr := h.checkMemberServices(r, tenantID, memberRoles, *req.Services)
 		if serr != nil {
 			writeMemberServicesError(w, serr)
 			return

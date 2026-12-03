@@ -17,6 +17,7 @@ import (
 
 	"github.com/bengobox/auth-api/internal/ent"
 	authmiddleware "github.com/bengobox/auth-api/internal/httpapi/middleware"
+	"github.com/bengobox/auth-api/internal/memberkind"
 	"github.com/bengobox/auth-api/internal/services/auth"
 	"github.com/bengobox/auth-api/internal/services/integrations"
 	"github.com/bengobox/auth-api/internal/services/usecase"
@@ -1408,6 +1409,8 @@ func userViewFromEnt(user *ent.User) map[string]any {
 		"terms_accepted_at": user.TermsAcceptedAt,
 		"email_verified":    user.EmailVerified,
 		"email_verified_at": user.EmailVerifiedAt,
+		// "system" for a platform-management account (never a tenant's staff), else "person".
+		"account_type": memberkind.AccountType(user.Profile),
 	}
 }
 

@@ -24,7 +24,12 @@ type memberServicesError struct {
 // must be in the tenant's plan, and backed by one of the roles (a cashier-only member assigned
 // inventory needs an inventory role first). Returns the cleaned list. A tenant admin role needs no
 // role per service; a plan lookup failure refuses the change rather than guessing.
-func (h *AdminHandler) checkMemberServices(ctx context.Context, tenantID uuid.UUID, roles, services []string) ([]string, *memberServicesError) {
+//
+// When a role is missing, roles_by_service suggests per service only staff roles (never a customer
+// role) that the caller may grant (roleGrantRule), and unsynced_services names the services whose
+// catalogue holds no staff role at all: they have not synced their roles into auth yet.
+func (h *AdminHandler) checkMemberServices(r *http.Request, tenantID uuid.UUID, roles, services []string) ([]string, *memberServicesError) {
+	ctx := r.Context()
 	clean := make([]string, 0, len(services))
 	seen := map[string]bool{}
 	for _, s := range services {
@@ -65,14 +70,31 @@ func (h *AdminHandler) checkMemberServices(ctx context.Context, tenantID uuid.UU
 		return nil, &memberServicesError{"roles_unavailable", "Roles could not be read; try again shortly.", nil}
 	}
 	if len(unbacked) > 0 {
+		rule, errCode := h.newRoleGrantRule(r, tenantID)
+		if errCode == "plan_unavailable" {
+			return nil, &memberServicesError{errCode, "The organisation's plan could not be read; try again shortly.", nil}
+		}
+		if errCode != "" {
+			return nil, &memberServicesError{errCode, "Roles could not be read; try again shortly.", nil}
+		}
 		suggest := map[string][]string{}
+		unsynced := []string{}
 		for _, s := range unbacked {
 			rs, _ := h.access.RolesForService(ctx, s)
-			suggest[s] = rs
+			if len(rs) == 0 {
+				unsynced = append(unsynced, s)
+			}
+			offered := []string{}
+			for _, code := range rs {
+				if rule.offers(code) {
+					offered = append(offered, code)
+				}
+			}
+			suggest[s] = offered
 		}
 		return nil, &memberServicesError{"role_required_for_service",
 			"Add a role for " + strings.Join(unbacked, ", ") + " before giving access to it.",
-			map[string]any{"services": unbacked, "roles_by_service": suggest}}
+			map[string]any{"services": unbacked, "roles_by_service": suggest, "unsynced_services": unsynced}}
 	}
 	return clean, nil
 }

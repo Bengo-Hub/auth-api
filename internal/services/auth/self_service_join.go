@@ -5,10 +5,11 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/bengobox/auth-api/internal/audit"
 	"github.com/bengobox/auth-api/internal/ent"
 	"github.com/bengobox/auth-api/internal/ent/oauthclient"
-	"github.com/bengobox/auth-api/internal/audit"
 	"github.com/bengobox/auth-api/internal/ent/tenantmembership"
+	"github.com/bengobox/auth-api/internal/memberkind"
 	"github.com/google/uuid"
 	"go.uber.org/zap"
 )
@@ -68,10 +69,45 @@ func (s *Service) SelfSignupRole(ctx context.Context, clientID string) string {
 	return role
 }
 
+// clientSignupServiceKey is the OAuthClient metadata key naming the service a customer-facing
+// app's sign-ups belong to. It overrides config CLIENT_SIGNUP_SERVICES (memberkind).
+const clientSignupServiceKey = "signup_service"
+
+// SignupService returns the service people who sign up through clientID belong to: the client's
+// metadata signup_service, else config CLIENT_SIGNUP_SERVICES; "" when neither names one.
+func (s *Service) SignupService(ctx context.Context, clientID string) string {
+	clientID = strings.TrimSpace(clientID)
+	if clientID == "" {
+		return ""
+	}
+	if c, err := s.entClient.OAuthClient.Query().Where(oauthclient.ClientID(clientID)).Only(ctx); err == nil {
+		if v, _ := c.Metadata[clientSignupServiceKey].(string); strings.TrimSpace(v) != "" {
+			return strings.ToLower(strings.TrimSpace(v))
+		}
+	}
+	return memberkind.SignupService(clientID)
+}
+
+// customerSignupServices is what a new membership with role records as its services when it was
+// created by a sign-up through clientID (owner request 2026-12-02): a customer keeps access only to
+// the service they signed up from. A staff role, or a client no service is known for, records
+// nothing (nil), so the existing access rules apply; for a customer that means only the services
+// their roles back, never every service.
+func (s *Service) customerSignupServices(ctx context.Context, role, clientID string) []string {
+	if !memberkind.IsCustomerRole(role) {
+		return nil
+	}
+	if svc := s.SignupService(ctx, clientID); svc != "" {
+		return []string{svc}
+	}
+	return nil
+}
+
 // JoinAsSelfServiceMember gives userID a membership in tenantSlug with the client's self-signup
 // role when the client is customer-facing and the user has no membership there yet. It returns
 // true when the user is (now) a member. Existing memberships are never changed: a staff member
-// signing in to the storefront keeps their staff roles.
+// signing in to the storefront keeps their staff roles. A customer membership records the
+// client's signup service.
 func (s *Service) JoinAsSelfServiceMember(ctx context.Context, userID uuid.UUID, tenantSlug, clientID string) (bool, error) {
 	role := s.SelfSignupRole(ctx, clientID)
 	if role == "" || strings.TrimSpace(tenantSlug) == "" {
@@ -88,7 +124,7 @@ func (s *Service) JoinAsSelfServiceMember(ctx context.Context, userID uuid.UUID,
 	if !UserCanSignIn(userEntity.Status) {
 		return false, ErrAccountDisabled
 	}
-	return s.joinTenantAs(ctx, userEntity, tenantEntity, role, "self_signup")
+	return s.joinTenantWith(ctx, userEntity, tenantEntity, role, s.customerSignupServices(ctx, role, clientID), "self_signup")
 }
 
 // joinTenantAs creates the membership (idempotent under the user+tenant unique index) and

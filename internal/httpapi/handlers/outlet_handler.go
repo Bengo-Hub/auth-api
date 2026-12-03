@@ -776,6 +776,7 @@ func (h *OutletHandler) SelectOutlet(w http.ResponseWriter, r *http.Request) {
 		Roles:              claims.Roles,
 		Permissions:        claims.Permissions,
 		IsPlatformOwner:    claims.IsPlatformOwner,
+		AccountType:        claims.AccountType,
 		IsDemo:             claims.IsDemo,
 		SubscriptionExempt: claims.SubscriptionExempt,
 		OutletID:           o.ID.String(),

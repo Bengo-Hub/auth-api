@@ -315,6 +315,81 @@ missing use case never empties the list. `GET /api/v1/admin/tenants/{id}/permiss
 (`TENANT_AUTH_PERMISSIONS`; default the profile, preferences, notifications and users codes plus
 `auth.tenants.view` and `auth.tenants.change`). The role catalogue behind both is cached for a minute.
 
+Each assignable role also carries `is_customer` (a customer role, see below), and
+`?kind=staff|customer|all` filters on it (default `all`). The Team screen asks for `kind=staff`: customer
+roles come from the services' own signup flows, never from the Team screen.
+
+When a member is given a service none of their roles belongs to, the update answers 422
+`role_required_for_service` with `details.services`, `details.roles_by_service` and
+`details.unsynced_services`. `roles_by_service` suggests, per service, only staff roles the caller may
+give (the assignable-roles rule; never a customer role). `unsynced_services` names the services whose
+catalogue holds no staff role at all: those services have not synced their roles into auth yet.
+
+### Staff, customers and system accounts (2026-12-02)
+
+Every tenant membership has a **kind** (`internal/memberkind`):
+
+| Kind | Rule |
+|------|------|
+| `system` | The person's account is a system account: User.profile `account_type` is `"system"`. Platform-management accounts (for example the platform admin mailbox) keep their roles and logins but are never employees or staff of any tenant. |
+| `customer` | Every role the membership holds is a customer role, or it holds no role at all. |
+| `staff` | Anyone else. One staff role among customer roles makes the person staff. |
+
+**Customer roles** come from config `CUSTOMER_ROLES` (comma list). The default is
+`customer,member,student,parent,client,isp_customer,library_member,guest,patient`. Role codes match
+exactly (case sensitive). The same list decides the member kind, keeps customer roles out of the staff
+role pickers and drives the access rules below.
+
+**Account type** is `system` or `person` (the default). Only a platform owner changes it:
+
+```
+PATCH /api/v1/admin/users/{user_id}/account-type
+{"account_type": "system"}      // or "person"
+```
+
+The change is audited (`auth.user.account_type_changed`) and reaches the person's tokens at their next
+sign-in or refresh. `PATCH /api/v1/admin/users/{id}` never changes it, whatever its profile body says.
+
+Where it shows:
+
+- Access tokens (REST and OIDC) and the OIDC id token carry the claim `account_type: "system"` for a
+  system account. For a person the claim is left out.
+- `/api/v1/auth/me` and the login response's user carry `account_type` (`system` or `person`).
+- `GET /api/v1/admin/users` and `GET /api/v1/admin/users/{id}` carry `account_type`.
+- Member lists carry `kind` and `account_type` on every member, and take `?kind=staff|customer|system|all`
+  (default `all`, so existing callers see no change):
+  - `GET /api/v1/admin/tenants/{id}/members` (paged);
+  - `GET /api/v1/s2s/tenants/{tenant_id}/members` (the same list for services, `X-API-Key`);
+  - `GET /api/v1/s2s/{tenant}/users` (the flat list services use for backfills, `X-API-Key`).
+  An unknown `kind` is 400.
+
+**Customers keep only their signup service.** A customer membership records the service it signed up
+from in its `services` (OIDC self-join, password sign-in through a customer app, registration, social
+sign-in, phone signup, or a service adding its own member). The service comes from the OAuth client's
+metadata `signup_service`, else config `CLIENT_SIGNUP_SERVICES` (`client=service` entries, default
+`ordering-ui=ordering,codevertex-website=digitika,projects-portal=projects,hadia-ui=hadia`). The services
+resolver never gives a customer every service: a customer gets the recorded services, else only the
+services their roles back by scope or permission, and a role auth does not know gives nothing.
+`POST /api/v1/admin/customer-services/backfill` (platform owners only) records the service on existing
+customer memberships with none: from the person's first session in that tenant through a customer app,
+else from the tenant's phone signup services. It is a dry run unless `?apply=true`, takes an optional
+`?tenant_id=`, only ever touches memberships with no services recorded, and lists the rest for review.
+
+#### Contract for downstream services: who is staff
+
+A service that creates employees, staff records or team rosters from auth members (erp-api's employee
+backfill and its `auth.user` consumers, for example) decides "staff" like this:
+
+1. Ask for staff only: `GET /api/v1/s2s/{tenant}/users?kind=staff` (or `?kind=staff` on the members
+   list). Customers and system accounts are never returned.
+2. When reading a list without the filter, treat a person as staff only when the member's `kind` is
+   `staff`. `auth.user.*` events carry `roles` (and `services`) but not `kind`: a consumer creating an
+   employee from an event first checks the roles (not staff when every role is a customer role), then
+   confirms with the staff list in step 1 (it also leaves out system accounts) before creating anyone.
+3. Never create an employee for a token or member whose `account_type` is `system`, whatever its roles.
+4. Customer roles are those in `CUSTOMER_ROLES` (default above). Do not keep a second hard-coded list;
+   prefer the `kind` field, which already applies auth's list.
+
 ## App Management (S2S Tokens)
 
 Platform admins manage GitHub-style `bng_app_*` tokens for service-to-service authentication:

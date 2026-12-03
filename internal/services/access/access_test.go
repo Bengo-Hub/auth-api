@@ -29,6 +29,32 @@ func TestRolesBackingLeavesOutAdminRoles(t *testing.T) {
 	}
 }
 
+// Customer roles (CUSTOMER_ROLES) are never suggested as a service's staff role: the projects
+// client role used to be offered as the Projects role. A service with only a customer role in the
+// catalogue answers no role at all (it has not synced its staff roles).
+func TestRolesBackingLeavesOutCustomerRoles(t *testing.T) {
+	withProjects := map[string]roleInfo{}
+	for k, v := range catalogue {
+		withProjects[k] = v
+	}
+	withProjects["client"] = roleInfo{scope: "projects", services: set()}
+	if got := rolesBacking(withProjects, "projects"); len(got) != 0 {
+		t.Fatalf("projects suggestions = %v, want none", got)
+	}
+	if got := rolesBacking(withProjects, "ordering"); reflect.DeepEqual(got, []string{}) || contains(got, "customer") {
+		t.Fatalf("ordering suggestions = %v, must hold staff roles and never customer", got)
+	}
+}
+
+func contains(list []string, v string) bool {
+	for _, s := range list {
+		if s == v {
+			return true
+		}
+	}
+	return false
+}
+
 func set(s ...string) map[string]bool {
 	m := map[string]bool{}
 	for _, v := range s {
@@ -57,6 +83,16 @@ func TestEffectiveServices(t *testing.T) {
 		{"assigned manager may work in any planned service", []string{"manager"}, []string{"pos", "treasury"}, plan, []string{"pos", "treasury"}},
 		{"assigned nothing means nothing", []string{"cashier"}, []string{}, plan, []string{}},
 		{"customer is not a job role", []string{"customer"}, nil, plan, []string{"ordering"}},
+		// Customers (owner request 2026-12-02): never every service.
+		{"student with an unknown role gets nothing, not the plan", []string{"student"}, nil, plan, []string{}},
+		{"student and parent of an exempt tenant get nothing, not everything", []string{"student", "parent"}, nil, Entitlement{All: true}, []string{}},
+		{"member gets no staff service", []string{"member"}, nil, Entitlement{All: true}, []string{}},
+		{"customer of an exempt tenant: the role's own services only", []string{"customer"}, nil, Entitlement{All: true}, []string{"ordering"}},
+		{"customer keeps the recorded signup service", []string{"student"}, []string{"digitika"}, Entitlement{All: true}, []string{"digitika"}},
+		{"recorded signup service outside the plan is dropped", []string{"customer"}, []string{"digitika"}, plan, []string{}},
+		{"a recorded star never gives a customer everything", []string{"customer"}, []string{All}, Entitlement{All: true}, []string{}},
+		{"no roles at all gets nothing", nil, nil, Entitlement{All: true}, []string{}},
+		{"staff role plus a customer role is staff", []string{"manager", "student"}, nil, plan, []string{"inventory", "ordering", "pos", "treasury"}},
 		{"cashier plus inventory role", []string{"cashier", "staff"}, []string{"pos", "inventory"}, plan, []string{"inventory", "pos"}},
 	}
 	for _, tc := range cases {

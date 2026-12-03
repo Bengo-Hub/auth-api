@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/pem"
 	"os"
 	"path/filepath"
@@ -51,6 +52,43 @@ func TestMintCarriesAMR(t *testing.T) {
 	}
 	if len(c.Audience) != 1 || c.Audience[0] != "codevertex" {
 		t.Fatalf("audience %v", c.Audience)
+	}
+}
+
+// account_type reaches the token only for a system account; a person's token leaves the claim out
+// entirely, so the raw JWT carries no account_type key.
+func TestMintAccountTypeClaim(t *testing.T) {
+	s := newTestTokenService(t)
+	cases := []struct {
+		name  string
+		input string
+		want  string
+	}{
+		{"system account", "system", "system"},
+		{"person", "", ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			signed, _, err := s.MintAccessToken(AccessTokenInput{UserID: uuid.New(), SessionID: uuid.New(), AccountType: c.input})
+			if err != nil {
+				t.Fatal(err)
+			}
+			claims, err := s.Parse(signed)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if claims.AccountType != c.want {
+				t.Fatalf("account_type = %q, want %q", claims.AccountType, c.want)
+			}
+			parts := strings.Split(signed, ".")
+			payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+			if err != nil {
+				t.Fatal(err)
+			}
+			if has := strings.Contains(string(payload), `"account_type"`); has != (c.want != "") {
+				t.Fatalf("raw payload account_type present = %v: %s", has, payload)
+			}
+		})
 	}
 }
 

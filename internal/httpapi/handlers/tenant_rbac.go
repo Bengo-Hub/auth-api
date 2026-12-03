@@ -27,6 +27,7 @@ import (
 	"github.com/bengobox/auth-api/internal/ent/user"
 	"github.com/bengobox/auth-api/internal/ent/userphone"
 	authmiddleware "github.com/bengobox/auth-api/internal/httpapi/middleware"
+	"github.com/bengobox/auth-api/internal/memberkind"
 	"github.com/bengobox/auth-api/internal/platformowner"
 	"github.com/bengobox/auth-api/internal/services/access"
 	"github.com/bengobox/auth-api/internal/services/auth"
@@ -426,11 +427,13 @@ func (h *AdminHandler) existingAddTarget(ctx context.Context, tenantID uuid.UUID
 
 // assignableRole is one role the caller may give in a tenant.
 type assignableRole struct {
-	RoleCode        string   `json:"role_code"`
-	Name            string   `json:"name"`
-	Description     string   `json:"description"`
-	Scope           string   `json:"scope"`
-	IsWildcard      bool     `json:"is_wildcard"`
+	RoleCode    string `json:"role_code"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Scope       string `json:"scope"`
+	IsWildcard  bool   `json:"is_wildcard"`
+	// IsCustomer marks a customer role (config CUSTOMER_ROLES): not offered by the staff pickers.
+	IsCustomer      bool     `json:"is_customer"`
 	PermissionCodes []string `json:"permission_codes"`
 }
 
@@ -449,63 +452,116 @@ func tenantTeamManager(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool)
 	return tenantID, true
 }
 
+// roleGrantRule is the rule deciding which catalogue roles a caller is offered in a tenant: the
+// tenant's kinds of business, the plan and the anti-escalation rules. AssignableRoles and the
+// per-service role prompt (checkMemberServices) both use it, so a caller never sees a role they
+// cannot grant.
+type roleGrantRule struct {
+	catalogue      map[string]access.RoleDef
+	service        bool
+	platform       bool
+	plan           access.Entitlement
+	tenantUseCases []string
+	roleUseCases   map[string][]string
+	actor          grantActor
+}
+
+// newRoleGrantRule reads what the rule needs. It answers the error code to send ("roles_unavailable"
+// or "plan_unavailable") when the catalogue or the plan cannot be read.
+func (h *AdminHandler) newRoleGrantRule(r *http.Request, tenantID uuid.UUID) (roleGrantRule, string) {
+	g := roleGrantRule{service: isServiceActor(r), platform: isPlatformActor(r), plan: access.Entitlement{All: true}}
+	if h.access == nil {
+		return g, "roles_unavailable"
+	}
+	catalogue, err := h.access.Roles(r.Context())
+	if err != nil {
+		return g, "roles_unavailable"
+	}
+	g.catalogue = catalogue
+	if !g.platform {
+		if g.plan, err = h.access.Plan(r.Context(), tenantID); err != nil {
+			return g, "plan_unavailable"
+		}
+	}
+	// The tenant's kinds of business: floor roles another kind of business does not run (a waiter
+	// for a retail shop) are not offered. A failed lookup leaves the filter off rather than
+	// emptying the list.
+	if t, terr := h.ent.Tenant.Get(r.Context(), tenantID); terr == nil {
+		g.tenantUseCases = auth.TenantUseCases(t)
+	} else if !ent.IsNotFound(terr) {
+		h.logger.Warn("assignable roles: tenant use cases unavailable", zap.Error(terr))
+	}
+	g.roleUseCases = h.roleUseCases
+	if g.roleUseCases == nil {
+		g.roleUseCases = usecase.DefaultRoleUseCases
+	}
+	claims, _ := authmiddleware.ClaimsFromContext(r.Context())
+	g.actor = newGrantActor(claims)
+	return g, ""
+}
+
+// offers reports whether the caller is offered code: a catalogue role fitting the tenant's kinds of
+// business that the caller may grant (a service call may use any of them).
+func (g roleGrantRule) offers(code string) bool {
+	def, known := g.catalogue[code]
+	if !known || !usecase.RoleFitsUseCases(code, g.tenantUseCases, g.roleUseCases) {
+		return false
+	}
+	if g.service {
+		return true
+	}
+	if !g.platform && (superRoles[code] || platformOnlyRoles[code]) {
+		return false
+	}
+	return g.actor.grantRefusal(code, def, true, g.plan, !g.platform) == ""
+}
+
+func writeRoleGrantRuleError(w http.ResponseWriter, code string) {
+	if code == "plan_unavailable" {
+		writeError(w, http.StatusServiceUnavailable, code, "The organisation's plan could not be read; try again shortly.", nil)
+		return
+	}
+	writeError(w, http.StatusServiceUnavailable, "roles_unavailable", "Roles could not be read; try again shortly.", nil)
+}
+
 // AssignableRoles lists the roles the caller may give in the tenant (the anti-escalation rule):
 // roles of the tenant's plan or cross-service job roles, that the caller outranks. The Team screen
-// offers exactly these.
+// offers exactly these. Each role says whether it is a customer role (config CUSTOMER_ROLES);
+// ?kind=staff leaves the customer roles out (the Team screen's pickers: customer roles come from
+// the services' own signup flows), ?kind=customer keeps only them, and the default is all.
 // GET /api/v1/admin/tenants/{tenant_id}/assignable-roles
 func (h *AdminHandler) AssignableRoles(w http.ResponseWriter, r *http.Request) {
 	tenantID, ok := tenantTeamManager(w, r)
 	if !ok {
 		return
 	}
-	catalogue, ok := roleCatalogue(w, r, h.access)
-	if !ok {
+	kind := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("kind")))
+	switch kind {
+	case "", memberkind.KindAll, memberkind.KindStaff, memberkind.KindCustomer:
+	default:
+		writeError(w, http.StatusBadRequest, "invalid_request", "kind must be staff, customer or all", nil)
 		return
 	}
-	service := isServiceActor(r)
-	platform := isPlatformActor(r)
-	plan := access.Entitlement{All: true}
-	if !platform {
-		var err error
-		if plan, err = h.access.Plan(r.Context(), tenantID); err != nil {
-			writeError(w, http.StatusServiceUnavailable, "plan_unavailable", "The organisation's plan could not be read; try again shortly.", nil)
-			return
-		}
+	rule, errCode := h.newRoleGrantRule(r, tenantID)
+	if errCode != "" {
+		writeRoleGrantRuleError(w, errCode)
+		return
 	}
-	// The tenant's kinds of business: floor roles another kind of business does not run (a waiter
-	// for a retail shop) are not offered. A failed lookup leaves the filter off rather than
-	// emptying the list.
-	var tenantUseCases []string
-	if t, terr := h.ent.Tenant.Get(r.Context(), tenantID); terr == nil {
-		tenantUseCases = auth.TenantUseCases(t)
-	} else if !ent.IsNotFound(terr) {
-		h.logger.Warn("assignable roles: tenant use cases unavailable", zap.Error(terr))
-	}
-	roleUseCases := h.roleUseCases
-	if roleUseCases == nil {
-		roleUseCases = usecase.DefaultRoleUseCases
-	}
-	claims, _ := authmiddleware.ClaimsFromContext(r.Context())
-	actor := newGrantActor(claims)
-	out := make([]assignableRole, 0, len(catalogue))
-	for code, def := range catalogue {
-		if !usecase.RoleFitsUseCases(code, tenantUseCases, roleUseCases) {
+	out := make([]assignableRole, 0, len(rule.catalogue))
+	for code, def := range rule.catalogue {
+		customer := memberkind.IsCustomerRole(code)
+		if (kind == memberkind.KindStaff && customer) || (kind == memberkind.KindCustomer && !customer) {
 			continue
 		}
-		if !service {
-			if !platform && (superRoles[code] || platformOnlyRoles[code]) {
-				continue
-			}
-			if actor.grantRefusal(code, def, true, plan, !platform) != "" {
-				continue
-			}
+		if !rule.offers(code) {
+			continue
 		}
 		perms := def.Permissions
 		if perms == nil {
 			perms = []string{}
 		}
 		out = append(out, assignableRole{RoleCode: code, Name: def.Name, Description: def.Description,
-			Scope: def.Scope, IsWildcard: auth.IsWildcardRole(code), PermissionCodes: perms})
+			Scope: def.Scope, IsWildcard: auth.IsWildcardRole(code), IsCustomer: customer, PermissionCodes: perms})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].RoleCode < out[j].RoleCode })
 	writeJSON(w, http.StatusOK, map[string]any{"roles": out})

@@ -48,6 +48,10 @@ type Claims struct {
 	// their email (existing accounts are unverified until they complete the OTP flow).
 	EmailVerified   bool `json:"email_verified,omitempty"`
 	IsPlatformOwner bool `json:"is_platform_owner,omitempty"`
+	// AccountType is "system" for a platform-management account (internal/memberkind), which keeps
+	// its roles and logins but is never an employee or staff member of any tenant. Absent for a
+	// normal person.
+	AccountType string `json:"account_type,omitempty"`
 
 	// Outlet / branch context — set after the user selects an outlet at login.
 	// Single-outlet tenants get this populated automatically; multi-outlet tenants
@@ -154,7 +158,9 @@ type AccessTokenInput struct {
 	Roles           []string // User roles from TenantMembership
 	Permissions     []string // Canonical permission codes (e.g., catalog:view, orders:read)
 	IsPlatformOwner bool
-	Audience        []string
+	// AccountType is the account_type claim (see Claims.AccountType): "system" or empty.
+	AccountType string
+	Audience    []string
 
 	// Outlet / branch context (optional — populated after outlet selection)
 	OutletID      string
@@ -275,6 +281,7 @@ func (s *Service) MintAccessToken(input AccessTokenInput) (string, time.Time, er
 		Email:           input.Email,
 		EmailVerified:   input.EmailVerified,
 		IsPlatformOwner: input.IsPlatformOwner,
+		AccountType:     input.AccountType,
 		RegisteredClaims: jwt.RegisteredClaims{
 			Issuer:    s.cfg.Issuer,
 			IssuedAt:  jwt.NewNumericDate(now),

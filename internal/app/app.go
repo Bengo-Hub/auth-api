@@ -23,6 +23,7 @@ import (
 	"github.com/bengobox/auth-api/internal/httpapi"
 	"github.com/bengobox/auth-api/internal/httpapi/handlers"
 	httpmiddleware "github.com/bengobox/auth-api/internal/httpapi/middleware"
+	"github.com/bengobox/auth-api/internal/memberkind"
 	"github.com/bengobox/auth-api/internal/modules/tenantbackup"
 	"github.com/bengobox/auth-api/internal/password"
 	platformevents "github.com/bengobox/auth-api/internal/platform/events"
@@ -67,6 +68,11 @@ func New(ctx context.Context, cfg *config.Config, logger *zap.Logger) (*App, err
 	// Who is a platform owner (PLATFORM_OWNER_ROLES), before anything mints a token or checks one.
 	platformowner.Configure(cfg.PlatformOwnerRoles)
 	logger.Info("platform owner roles", zap.Strings("roles", platformowner.Roles()))
+	// Which roles make a member a customer rather than staff (CUSTOMER_ROLES), and which service a
+	// customer-facing app's sign-ups belong to (CLIENT_SIGNUP_SERVICES).
+	memberkind.Configure(cfg.CustomerRoles)
+	memberkind.ConfigureSignupServices(cfg.ClientSignupServices)
+	logger.Info("customer roles", zap.Strings("roles", memberkind.CustomerRoles()))
 	entClient, sqlDB, err := database.NewClient(ctx, cfg.Database)
 	if err != nil {
 		return nil, err
@@ -475,24 +481,25 @@ func New(ctx context.Context, cfg *config.Config, logger *zap.Logger) (*App, err
 			AdminDeleteIntegrationConfig:       adminHandler.DeleteIntegrationConfig,
 			AdminUpdateIntegrationStatus:       adminHandler.UpdateIntegrationStatus,
 			// Tenant member management
-			AddTenantMember:          adminHandler.AddTenantMember,
-			MyInvitations:            adminHandler.MyInvitations,
-			AcceptInvitation:         adminHandler.AcceptInvitation,
-			DeclineInvitation:        adminHandler.DeclineInvitation,
-			ListTenantMembers:        adminHandler.ListTenantMembers,
-			UpdateTenantMember:       adminHandler.UpdateTenantMember,
-			S2SMemberOutletLimit:     adminHandler.S2SMemberOutletLimit,
-			RemoveTenantMember:       adminHandler.RemoveTenantMember,
-			AdminAssignableRoles:     adminHandler.AssignableRoles,
-			AdminTenantPermissions:   adminHandler.TenantPermissions,
-			S2SListTenantUsers:       adminHandler.S2SListTenantUsers,
-			S2STenantBillingContact:  adminHandler.S2STenantBillingContact,
-			S2STenantsReach:          adminHandler.S2STenantsReach,
-			S2SUserEmailVerification: adminHandler.S2SUserEmailVerification,
-			S2SMFAStatus:             adminHandler.S2SMFAStatus,
-			S2SMFAVerify:             adminHandler.S2SMFAVerify,
-			SetUserServicePIN:        adminHandler.SetUserServicePIN,
-			ValidateAPIKey:           apiKeyHandler.ValidateAPIKey,
+			AddTenantMember:               adminHandler.AddTenantMember,
+			MyInvitations:                 adminHandler.MyInvitations,
+			AcceptInvitation:              adminHandler.AcceptInvitation,
+			DeclineInvitation:             adminHandler.DeclineInvitation,
+			ListTenantMembers:             adminHandler.ListTenantMembers,
+			UpdateTenantMember:            adminHandler.UpdateTenantMember,
+			S2SMemberOutletLimit:          adminHandler.S2SMemberOutletLimit,
+			RemoveTenantMember:            adminHandler.RemoveTenantMember,
+			AdminAssignableRoles:          adminHandler.AssignableRoles,
+			AdminTenantPermissions:        adminHandler.TenantPermissions,
+			AdminBackfillCustomerServices: adminHandler.BackfillCustomerServices,
+			S2SListTenantUsers:            adminHandler.S2SListTenantUsers,
+			S2STenantBillingContact:       adminHandler.S2STenantBillingContact,
+			S2STenantsReach:               adminHandler.S2STenantsReach,
+			S2SUserEmailVerification:      adminHandler.S2SUserEmailVerification,
+			S2SMFAStatus:                  adminHandler.S2SMFAStatus,
+			S2SMFAVerify:                  adminHandler.S2SMFAVerify,
+			SetUserServicePIN:             adminHandler.SetUserServicePIN,
+			ValidateAPIKey:                apiKeyHandler.ValidateAPIKey,
 			// App management
 			AdminCreateApp:       appHandler.CreateApp,
 			AdminListApps:        appHandler.ListApps,

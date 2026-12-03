@@ -147,7 +147,7 @@ func (s *Service) resolveSocialUser(ctx context.Context, tenantEntity *ent.Tenan
 		if !s.isDomainAllowed(userEntity.Email) && !(sp.EmailTrusted && s.isDomainAllowed(sp.Email)) {
 			return nil, ErrEmailDomainNotAllowed
 		}
-		if err := s.ensureMembership(ctx, userEntity, tenantEntity, joinRole); err != nil {
+		if err := s.ensureMembership(ctx, userEntity, tenantEntity, joinRole, sp.JoinServices); err != nil {
 			return userEntity, err
 		}
 		if err := s.updateIdentity(ctx, identity.ID, sp); err != nil {
@@ -191,7 +191,7 @@ func (s *Service) linkByTrustedEmail(ctx context.Context, userEntity *ent.User, 
 			userEntity = u
 		}
 	}
-	if err := s.ensureMembership(ctx, userEntity, tenantEntity, joinRole); err != nil {
+	if err := s.ensureMembership(ctx, userEntity, tenantEntity, joinRole, sp.JoinServices); err != nil {
 		return userEntity, err
 	}
 	s.setPrimaryTenantIfEmpty(ctx, userEntity, tenantEntity)
@@ -235,7 +235,7 @@ func (s *Service) createSocialUser(ctx context.Context, tenantEntity *ent.Tenant
 	if err != nil {
 		return nil, fmt.Errorf("create user from %s profile: %w", sp.Provider, err)
 	}
-	if err := s.ensureMembership(ctx, userEntity, tenantEntity, joinRole); err != nil {
+	if err := s.ensureMembership(ctx, userEntity, tenantEntity, joinRole, sp.JoinServices); err != nil {
 		s.removeRefusedSignup(ctx, userEntity)
 		if errors.Is(err, ErrTenantMembershipRequired) && !sp.EmailTrusted {
 			// No proven email to match an existing account with: the person most likely has one and

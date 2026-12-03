@@ -18,6 +18,7 @@ import (
 	"github.com/bengobox/auth-api/internal/ent/tenantmembership"
 	"github.com/bengobox/auth-api/internal/ent/user"
 	authmiddleware "github.com/bengobox/auth-api/internal/httpapi/middleware"
+	"github.com/bengobox/auth-api/internal/memberkind"
 	"github.com/bengobox/auth-api/internal/password"
 	"github.com/bengobox/auth-api/internal/pkg/imageutil"
 	"github.com/bengobox/auth-api/internal/services/access"
@@ -113,16 +114,18 @@ func (h *UserHandler) resolveUserTenantID(ctx context.Context, u *ent.User) uuid
 
 // userResponse is the public representation of a user (no password hash).
 type userResponse struct {
-	ID              uuid.UUID           `json:"id"`
-	Email           string              `json:"email"`
-	Status          string              `json:"status"`
-	PrimaryTenantID string              `json:"primary_tenant_id,omitempty"`
-	Profile         map[string]any      `json:"profile,omitempty"`
-	LastLoginAt     *time.Time          `json:"last_login_at,omitempty"`
-	TermsAccepted   bool                `json:"terms_accepted"`
-	Memberships     []membershipSummary `json:"memberships,omitempty"`
-	CreatedAt       time.Time           `json:"created_at"`
-	UpdatedAt       time.Time           `json:"updated_at"`
+	ID              uuid.UUID      `json:"id"`
+	Email           string         `json:"email"`
+	Status          string         `json:"status"`
+	PrimaryTenantID string         `json:"primary_tenant_id,omitempty"`
+	Profile         map[string]any `json:"profile,omitempty"`
+	// AccountType is "system" for a platform-management account, else "person" (memberkind).
+	AccountType   string              `json:"account_type"`
+	LastLoginAt   *time.Time          `json:"last_login_at,omitempty"`
+	TermsAccepted bool                `json:"terms_accepted"`
+	Memberships   []membershipSummary `json:"memberships,omitempty"`
+	CreatedAt     time.Time           `json:"created_at"`
+	UpdatedAt     time.Time           `json:"updated_at"`
 }
 
 type membershipSummary struct {
@@ -138,6 +141,7 @@ func mapUser(u *ent.User) *userResponse {
 		Status:          u.Status,
 		PrimaryTenantID: u.PrimaryTenantID,
 		Profile:         u.Profile,
+		AccountType:     memberkind.AccountType(u.Profile),
 		TermsAccepted:   u.TermsAccepted,
 		CreatedAt:       u.CreatedAt,
 		UpdatedAt:       u.UpdatedAt,
@@ -315,7 +319,26 @@ func (h *UserHandler) AdminUpdateUser(w http.ResponseWriter, r *http.Request) {
 		upd = upd.SetEmail(email)
 	}
 	if req.Profile != nil {
-		upd = upd.SetProfile(req.Profile)
+		// account_type changes only through the audited account-type endpoint: the profile edit
+		// keeps whatever the account has now, whatever the body says.
+		profile := make(map[string]any, len(req.Profile)+1)
+		for k, v := range req.Profile {
+			if k != memberkind.ProfileKey {
+				profile[k] = v
+			}
+		}
+		if current, cErr := h.ent.User.Get(r.Context(), userID); cErr == nil {
+			if v, ok := current.Profile[memberkind.ProfileKey]; ok {
+				profile[memberkind.ProfileKey] = v
+			}
+		} else if ent.IsNotFound(cErr) {
+			writeError(w, http.StatusNotFound, "not_found", "user not found", nil)
+			return
+		} else {
+			writeError(w, http.StatusInternalServerError, "server_error", "failed to load user", nil)
+			return
+		}
+		upd = upd.SetProfile(profile)
 	}
 	// Platform-admin override of the self-service/OAuth verification flow (see
 	// Service.VerifyEmailCode / the Google-login promotion path for the normal ways this

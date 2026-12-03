@@ -130,7 +130,7 @@ func TestEnsureMembershipRefusesSuspended(t *testing.T) {
 	w.client.TenantMembership.Update().
 		Where(tenantmembership.UserID(u.ID), tenantmembership.TenantID(w.plain.ID)).
 		SetStatus("deactivated").ExecX(ctx)
-	if err := w.s.ensureMembership(ctx, u, w.plain, "customer"); err != ErrNotTenantMember {
+	if err := w.s.ensureMembership(ctx, u, w.plain, "customer", nil); err != ErrNotTenantMember {
 		t.Fatalf("got %v, want ErrNotTenantMember", err)
 	}
 }

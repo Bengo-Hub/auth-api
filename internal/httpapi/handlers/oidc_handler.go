@@ -12,6 +12,7 @@ import (
 	"github.com/bengobox/auth-api/internal/config"
 	"github.com/bengobox/auth-api/internal/ent"
 	authmiddleware "github.com/bengobox/auth-api/internal/httpapi/middleware"
+	"github.com/bengobox/auth-api/internal/memberkind"
 	"github.com/bengobox/auth-api/internal/platformowner"
 	"github.com/bengobox/auth-api/internal/services/auth"
 	"github.com/bengobox/auth-api/internal/services/oidc"
@@ -522,6 +523,7 @@ func (h *OIDCHandler) Token(w http.ResponseWriter, r *http.Request) {
 		Roles:           roles,
 		Permissions:     permissions,
 		IsPlatformOwner: isPlatformOwner,
+		AccountType:     memberkind.TokenAccountType(userEntity.Profile),
 		IsDemo:          tenantSlug == "codevertex-demo",
 		Audience:        []string{client.ClientID, h.cfg.Token.Audience},
 		AMR:             amr,
@@ -569,6 +571,10 @@ func (h *OIDCHandler) Token(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(amr) > 0 {
 		idClaims["amr"] = amr
+	}
+	// A platform-management account is never a tenant's staff; a person's token leaves it out.
+	if at := memberkind.TokenAccountType(userEntity.Profile); at != "" && !enrollmentOnly {
+		idClaims["account_type"] = at
 	}
 	if enrollmentOnly {
 		idClaims["roles"] = []string{}

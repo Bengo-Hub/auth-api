@@ -39,6 +39,9 @@ type SocialProfile struct {
 	// Profile is stored on the identity row.
 	Profile map[string]any
 	Token   *oauth2.Token
+	// JoinServices are recorded on a membership this sign-in creates: the customer-facing app's
+	// signup service for a customer role (customerSignupServices), else nil.
+	JoinServices []string
 }
 
 // socialProvider is what the shared flow needs from a provider.
@@ -317,7 +320,9 @@ func (s *Service) completeSocialOAuth(ctx context.Context, provider string, in O
 	if err != nil {
 		return nil, err
 	}
-	userEntity, err := s.resolveSocialUser(ctx, tenantEntity, s.oauthJoinRole(ctx, payload.ClientID), sp)
+	joinRole := s.oauthJoinRole(ctx, payload.ClientID)
+	sp.JoinServices = s.customerSignupServices(ctx, joinRole, payload.ClientID)
+	userEntity, err := s.resolveSocialUser(ctx, tenantEntity, joinRole, sp)
 	if errors.Is(err, ErrTenantMembershipRequired) && payload.Defaulted && userEntity != nil {
 		// No organisation was named: sign the person in to their own tenant, not the platform's.
 		if home := s.userHomeTenant(ctx, userEntity); home != nil {

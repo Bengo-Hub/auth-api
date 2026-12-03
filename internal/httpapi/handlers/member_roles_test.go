@@ -42,6 +42,8 @@ func TestHasStaffRole(t *testing.T) {
 		{[]string{"customer", "manager"}, true},
 		{[]string{"customer"}, false},
 		{[]string{"member"}, false},
+		{[]string{"student", "parent"}, false},
+		{[]string{"client"}, false},
 		{nil, false},
 	} {
 		if got := hasStaffRole(c.roles); got != c.want {

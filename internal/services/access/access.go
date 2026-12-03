@@ -14,6 +14,9 @@
 //     services its permissions cover in auth. A member holding a cross-service job role
 //     (manager, staff, viewer, accountant, ...) or a role auth does not know keeps every entitled
 //     service until an admin assigns, so nobody loses access by default.
+//   - A customer (every role a customer role, config CUSTOMER_ROLES; owner request 2026-12-02)
+//     keeps only the services recorded on their membership, normally the service they signed up
+//     from, else the customer-facing services their roles back. Never every service.
 //
 // Every lookup failure answers "unknown" (ok=false), never an empty list: callers then omit the
 // services, and downstream services keep their previous behaviour instead of removing users.
@@ -35,6 +38,7 @@ import (
 	"github.com/bengobox/auth-api/internal/ent/rolepermission"
 	"github.com/bengobox/auth-api/internal/ent/tenant"
 	"github.com/bengobox/auth-api/internal/ent/tenantmembership"
+	"github.com/bengobox/auth-api/internal/memberkind"
 	"github.com/bengobox/auth-api/internal/platformowner"
 )
 
@@ -46,9 +50,9 @@ const platformTenantSlug = platformowner.TenantSlug
 // adminRoles are the tenant admin roles: every entitled service, and no role needed per service.
 var adminRoles = map[string]bool{"superuser": true, "admin": true, "superusers": true}
 
-// customerRoles are platform-scoped roles for people the tenant serves, not staff: they never
-// count as a cross-service job role.
-var customerRoles = map[string]bool{"customer": true, "member": true}
+// Customer roles (people the tenant serves, not staff) come from memberkind (config
+// CUSTOMER_ROLES): they never count as a cross-service job role, never suggest a staff role for a
+// service, and a membership holding only them is a customer (customerServices).
 
 // Entitlement is a tenant's plan as far as services go.
 type Entitlement struct {
@@ -196,6 +200,9 @@ func effective(memberRoles, assigned []string, plan Entitlement, roles map[strin
 		}
 		return normalize(plan.Tags)
 	}
+	if memberkind.AllCustomerRoles(memberRoles) {
+		return customerServices(memberRoles, assigned, plan, roles)
+	}
 	var want []string
 	if assigned != nil {
 		want = assigned
@@ -223,6 +230,33 @@ func effective(memberRoles, assigned []string, plan Entitlement, roles map[strin
 	var out []string
 	for _, s := range want {
 		if inPlan[s] {
+			out = append(out, s)
+		}
+	}
+	return normalize(out)
+}
+
+// customerServices applies the customer rule (owner request 2026-12-02): a customer keeps the
+// services recorded on their membership (the service they signed up from), else only the
+// customer-facing services their roles back by scope or permission. It never resolves to every
+// service, and a role auth does not know gives nothing, so a student or parent no longer shows
+// "Every service". Always within the plan.
+func customerServices(memberRoles, assigned []string, plan Entitlement, roles map[string]roleInfo) []string {
+	var want []string
+	if assigned != nil {
+		want = assigned
+	} else {
+		backed, _ := roleServices(memberRoles, roles, false)
+		for s := range backed {
+			want = append(want, s)
+		}
+	}
+	var out []string
+	for _, s := range want {
+		if s == All {
+			continue
+		}
+		if plan.All || Allows(plan.Tags, s) {
 			out = append(out, s)
 		}
 	}
@@ -277,7 +311,7 @@ func roleBacks(memberRoles []string, roles map[string]roleInfo, service string) 
 // isJobRole reports a platform-scoped staff role that spans services (manager, staff, viewer,
 // accountant, ...), as opposed to a customer role or a role scoped to one service.
 func isJobRole(code string, info roleInfo) bool {
-	return (info.scope == "platform" || info.scope == "") && !customerRoles[code]
+	return (info.scope == "platform" || info.scope == "") && !memberkind.IsCustomerRole(code)
 }
 
 func hasAdminRole(memberRoles []string) bool {
@@ -289,8 +323,9 @@ func hasAdminRole(memberRoles []string) bool {
 	return false
 }
 
-// RolesForService lists the roles auth knows that belong to service (scoped to it or granting its
-// permissions), for prompting an admin who assigns a service the member has no role for.
+// RolesForService lists the staff roles auth knows that belong to service (scoped to it or granting
+// its permissions), for prompting an admin who assigns a service the member has no role for. An
+// empty list means the service has not synced any staff role into auth's catalogue yet.
 func (r *Resolver) RolesForService(ctx context.Context, service string) ([]string, error) {
 	roles, err := r.roleInfos(ctx)
 	if err != nil {
@@ -299,12 +334,14 @@ func (r *Resolver) RolesForService(ctx context.Context, service string) ([]strin
 	return rolesBacking(roles, service), nil
 }
 
-// rolesBacking lists the roles to suggest for service, sorted. Admin roles are left out: picking one
-// to reach a single service would make the member an admin of everything.
+// rolesBacking lists the staff roles to suggest for service, sorted. Admin roles are left out:
+// picking one to reach a single service would make the member an admin of everything. Customer
+// roles are left out too: they are given by the services' own signup flows, never by the Team
+// screen (a projects client is not a projects staff role).
 func rolesBacking(roles map[string]roleInfo, service string) []string {
 	var out []string
 	for code, info := range roles {
-		if adminRoles[code] {
+		if adminRoles[code] || memberkind.IsCustomerRole(code) {
 			continue
 		}
 		if info.scope == service || info.services[service] {

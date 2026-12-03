@@ -194,9 +194,24 @@ GET    /api/v1/admin/tenants/{id}/assignable-roles  -- Roles the signed-in perso
 GET    /api/v1/admin/tenants/{id}/permissions       -- Permission catalogue for the tenant's plan
 ```
 
-The Team tab's invite role list, role filter and Roles dialog come from `assignable-roles`. A 403
-is not retried; the tab shows an empty state. A refused change shows the API's message
-(`role_not_grantable`, `member_not_manageable`).
+The Team tab's invite role list, role filter and Roles dialog come from `assignable-roles?kind=staff`
+(staff roles only: customer roles come from the services' own signup flows). A 403 is not retried; the
+tab shows an empty state. A refused change shows the API's message (`role_not_grantable`,
+`member_not_manageable`).
+
+### Staff, customers and system accounts (2026-12-02)
+
+```
+GET    /api/v1/admin/tenants/{id}/members?kind=staff     -- Team tab (staff only)
+GET    /api/v1/admin/tenants/{id}/members?kind=system    -- Team tab's "System accounts" note
+GET    /api/v1/admin/tenants/{id}/members?kind=customer  -- Customers tab (read-only plus remove)
+PATCH  /api/v1/admin/users/{id}/account-type             -- Platform Users page toggle (platform owners)
+```
+
+Each member carries `kind` (`staff`, `customer`, `system`) and `account_type` (`system`, `person`).
+The Service Access dialog reads `details.unsynced_services` from a `role_required_for_service` refusal
+and says the service has not synced its roles yet instead of offering a role. See
+`docs/developer-api.md`, "Staff, customers and system accounts".
 
 ### Tenant Management
 

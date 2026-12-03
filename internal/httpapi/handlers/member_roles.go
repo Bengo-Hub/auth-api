@@ -13,6 +13,7 @@ import (
 	entoutlet "github.com/bengobox/auth-api/internal/ent/outlet"
 	"github.com/bengobox/auth-api/internal/ent/tenantmembership"
 	authmiddleware "github.com/bengobox/auth-api/internal/httpapi/middleware"
+	"github.com/bengobox/auth-api/internal/memberkind"
 )
 
 // maxAdminsLimit is the plan limit on a tenant's admins (seeded on every PowerSuite tier).
@@ -64,14 +65,9 @@ func (h *AdminHandler) isStaffAddFromAccounts(r *http.Request, roles []string) b
 	return ok && claims != nil && claims.Subject != "" && hasStaffRole(roles)
 }
 
-// hasStaffRole reports a role other than the customer ones.
+// hasStaffRole reports a role other than the customer ones (config CUSTOMER_ROLES, memberkind).
 func hasStaffRole(roles []string) bool {
-	for _, role := range roles {
-		if role != "customer" && role != "member" {
-			return true
-		}
-	}
-	return false
+	return !memberkind.AllCustomerRoles(roles)
 }
 
 // defaultOutletID is where a new staff member goes when nobody picked an outlet: the tenant's HQ,

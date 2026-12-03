@@ -42,6 +42,14 @@ type Config struct {
 	// RoleUseCases limits floor roles to the kinds of business that run that floor, as a JSON
 	// object {"role": ["use_case", ...]}. Empty keeps usecase.DefaultRoleUseCases.
 	RoleUseCases string `env:"ROLE_USE_CASES"`
+	// CustomerRoles are the roles of people a tenant serves, not its staff (internal/memberkind): a
+	// membership holding only these is a customer. One list drives the member kind, the staff role
+	// pickers and the access rules.
+	CustomerRoles []string `env:"CUSTOMER_ROLES" envSeparator:"," envDefault:"customer,member,student,parent,client,isp_customer,library_member,guest,patient"`
+	// ClientSignupServices map each customer-facing OAuth client to the service its customers sign
+	// up for, as "client=service" entries. A customer membership records that service at signup.
+	// An OAuth client's metadata key signup_service overrides it.
+	ClientSignupServices []string `env:"CLIENT_SIGNUP_SERVICES" envSeparator:"," envDefault:"ordering-ui=ordering,codevertex-website=digitika,projects-portal=projects,hadia-ui=hadia"`
 }
 
 // LegalConfig drives the effective-dated legal documents (owner 2026-11-14): how much notice a

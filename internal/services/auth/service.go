@@ -24,6 +24,7 @@ import (
 	"github.com/bengobox/auth-api/internal/ent/tenant"
 	"github.com/bengobox/auth-api/internal/ent/tenantmembership"
 	"github.com/bengobox/auth-api/internal/ent/user"
+	"github.com/bengobox/auth-api/internal/memberkind"
 	"github.com/bengobox/auth-api/internal/oauth/state"
 	"github.com/bengobox/auth-api/internal/password"
 	"github.com/bengobox/auth-api/internal/platform/outbox"
@@ -940,11 +941,15 @@ func (s *Service) Register(ctx context.Context, in RegisterInput) (*AuthResult, 
 		initialRole = clientRole
 	}
 
-	_, err = s.entClient.TenantMembership.Create().
+	membershipCreate := s.entClient.TenantMembership.Create().
 		SetUserID(userEntity.ID).
 		SetTenantID(tenantEntity.ID).
-		SetRoles([]string{initialRole}).
-		Save(ctx)
+		SetRoles([]string{initialRole})
+	// A customer keeps only the service they signed up from (owner request 2026-12-02).
+	if services := s.customerSignupServices(ctx, initialRole, in.ClientID); services != nil {
+		membershipCreate = membershipCreate.SetServices(services)
+	}
+	_, err = membershipCreate.Save(ctx)
 	if err != nil {
 		if ent.IsConstraintError(err) {
 			s.logger.Warn("tenant membership already exists", zap.String("user_id", userEntity.ID.String()), zap.String("tenant_id", tenantEntity.ID.String()))
@@ -1139,7 +1144,8 @@ func (s *Service) Login(ctx context.Context, in LoginInput) (*AuthResult, error)
 	// applicant) instead of bouncing them to an organisation picker they cannot use.
 	if err != nil && ent.IsNotFound(err) {
 		if role := s.SelfSignupRole(ctx, in.ClientID); role != "" {
-			if joined, jErr := s.joinTenantAs(ctx, userEntity, tenantEntity, role, "self_signup"); jErr == nil && joined {
+			if joined, jErr := s.joinTenantWith(ctx, userEntity, tenantEntity, role,
+				s.customerSignupServices(ctx, role, in.ClientID), "self_signup"); jErr == nil && joined {
 				err = nil
 			} else if jErr != nil {
 				s.logger.Warn("self-service join on login failed", zap.String("user_id", userEntity.ID.String()), zap.Error(jErr))
@@ -2051,7 +2057,9 @@ func (s *Service) issueSessionWithExisting(ctx context.Context, sessionEntity *e
 		Roles:           roles,
 		Permissions:     permissions,
 		IsPlatformOwner: s.isPlatformOwnerUser(ctx, sessionEntity.UserID),
-		AMR:             amr,
+		// A platform-management account is never a tenant's staff (memberkind).
+		AccountType: memberkind.TokenAccountType(userEntity.Profile),
+		AMR:         amr,
 	}
 	if tenantEntity != nil {
 		tokenInput.TenantSlug = tenantEntity.Slug
@@ -2231,7 +2239,9 @@ var ErrTenantMembershipRequired = errors.New("you do not have access to this org
 //
 // Anywhere else (a staff app, or another organisation) an existing membership is required, exactly as
 // for password sign-in. Before this, any social sign-in could join any organisation from any app.
-func (s *Service) ensureMembership(ctx context.Context, userEntity *ent.User, tenantEntity *ent.Tenant, role string) error {
+//
+// services are recorded on a membership it creates (a customer's signup service; nil records none).
+func (s *Service) ensureMembership(ctx context.Context, userEntity *ent.User, tenantEntity *ent.Tenant, role string, services []string) error {
 	existing, err := s.entClient.TenantMembership.Query().
 		Where(tenantmembership.UserID(userEntity.ID), tenantmembership.TenantID(tenantEntity.ID)).
 		First(ctx)
@@ -2256,11 +2266,14 @@ func (s *Service) ensureMembership(ctx context.Context, userEntity *ent.User, te
 			zap.String("user_id", userEntity.ID.String()), zap.String("tenant", tenantEntity.Slug))
 		return ErrTenantMembershipRequired
 	}
-	if _, err = s.entClient.TenantMembership.Create().
+	create := s.entClient.TenantMembership.Create().
 		SetUserID(userEntity.ID).
 		SetTenantID(tenantEntity.ID).
-		SetRoles([]string{role}).
-		Save(ctx); err != nil {
+		SetRoles([]string{role})
+	if services != nil {
+		create = create.SetServices(services)
+	}
+	if _, err = create.Save(ctx); err != nil {
 		// Ignore constraint errors (membership already exists due to race condition)
 		if ent.IsConstraintError(err) {
 			return nil
