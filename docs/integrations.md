@@ -487,9 +487,9 @@ r.Use(authMiddleware.RequireAuth)
   which numbers may sign up. A phone row that was attached to some account without proof (never
   verified, never primary) does not lock the real holder out: once the holder proves the number,
   a new account takes it and the unproven row is deleted in the same transaction.
-- An existing account with an authenticator app that joins by phone code gets the 403
-  `mfa_required` challenge, marked `phone_signup`; `POST /auth/oauth/mfa/verify` creates the
-  membership after the authenticator code passes, while the tenant still allows self-signup.
+- The phone code is the second factor (owner decision, 2026-12-03): an account with an
+  authenticator app that signs in or joins by phone code is not asked for the authenticator code,
+  and the session records `amr` `otp` and `mfa`.
 - Owner routes in hadia-api also need the tenant's plan to carry the `hadia` service tag
   (`RequireServiceAccess("hadia")` reads the plan tags); that plan is subscriptions-api task P1.
 - Staff roles `hadia_admin`, `hadia_finance`, `hadia_support` (scope `hadia`) are seeded with

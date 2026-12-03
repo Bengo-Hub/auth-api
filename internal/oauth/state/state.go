@@ -32,11 +32,8 @@ type Payload struct {
 	// state with Flow "link" (who asked to link the provider; the callback requires that same
 	// person's session).
 	UserID string `json:"user_id,omitempty"`
-	// PhoneSignup marks a phone-code MFA challenge whose person is joining the tenant through
-	// phone self-signup: the membership is created once the authenticator code passes.
-	PhoneSignup bool `json:"phone_signup,omitempty"`
 	// FirstFactor is set only on a social MFA challenge: the amr value of the step already passed
-	// ("fed" for a provider, "otp" for a phone code, "hwk" for a passkey). Empty means "fed".
+	// ("fed" for a provider, "hwk" for a passkey). Empty means "fed".
 	FirstFactor string `json:"first_factor,omitempty"`
 }
 
@@ -60,7 +57,6 @@ func Encode(secret string, payload Payload, ttl time.Duration) (string, error) {
 		"portal":       payload.Portal,
 		"purpose":      payload.Purpose,
 		"user_id":      payload.UserID,
-		"phone_signup": payload.PhoneSignup,
 		"first_factor": payload.FirstFactor,
 		"iat":          now.Unix(),
 		"exp":          now.Add(ttl).Unix(),
@@ -99,7 +95,6 @@ func Decode(secret string, token string) (*Payload, error) {
 		ReturnTo:    claimString(claims, "return_to"),
 		Purpose:     claimString(claims, "purpose"),
 		UserID:      claimString(claims, "user_id"),
-		PhoneSignup: claims["phone_signup"] == true,
 		Portal:      claims["portal"] == true,
 		FirstFactor: claimString(claims, "first_factor"),
 	}

@@ -302,14 +302,15 @@ func TestPhoneSelfSignupPrefixAllowList(t *testing.T) {
 	}
 }
 
-// Review L7: an account with an authenticator app that joins by phone code gets the membership
-// once the authenticator code passes, end to end through the MFA challenge.
+// An account with an authenticator app that joins by phone code gets the membership and a
+// two-factor session from the phone code alone, even where the MFA policy covers every account.
 func TestPhoneSelfSignupJoinWithMFA(t *testing.T) {
 	s, client, tokens := newPhoneSignupTestService(t)
 	ctx := context.Background()
 	suffix := uuid.NewString()[:8]
 	tn, _ := client.Tenant.Create().SetName("hadia").SetSlug("hadia-" + suffix).SetStatus("active").
-		SetMetadata(map[string]any{"phone_self_signup": true, "self_signup_services": []any{"hadia"}}).Save(ctx)
+		SetMetadata(map[string]any{"phone_self_signup": true, "self_signup_services": []any{"hadia"},
+			"mfa_policy": map[string]any{"all_accounts": true}}).Save(ctx)
 	u, _ := client.User.Create().SetEmail("mfa-" + suffix + "@mail.test").SetStatus("active").Save(ctx)
 	const phone = "+254744000001"
 	_, _ = client.UserPhone.Create().SetUserID(u.ID).SetPhone(phone).SetIsPrimary(true).SetIsVerified(true).Save(ctx)
@@ -324,28 +325,19 @@ func TestPhoneSelfSignupJoinWithMFA(t *testing.T) {
 	if err != nil || target.Signup == nil || target.User == nil {
 		t.Fatalf("join target: %+v %v", target, err)
 	}
-	challenge, err := s.PhoneMFAChallenge(target, "hadia-ui")
+	// The phone code is the second factor (owner decision 2026-12-03): no authenticator step, and
+	// the session counts as two-factor so refresh and the MFA policy never send the person back.
+	res, err := s.LoginWithPhoneOTP(ctx, target, "hadia-ui", "", "")
 	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.CompleteSocialMFA(ctx, SocialMFAInput{Challenge: challenge, Code: "000000"}); !errors.Is(err, ErrMFACodeInvalid) {
-		t.Fatalf("wrong code: %v", err)
-	}
-	if ok, _ := client.TenantMembership.Query().Where(tenantmembership.UserID(u.ID), tenantmembership.TenantID(tn.ID)).Exist(ctx); ok {
-		t.Fatal("a wrong authenticator code created the membership")
-	}
-	code, _ := totp.GenerateCode(key.Secret(), time.Now())
-	res, err := s.CompleteSocialMFA(ctx, SocialMFAInput{Challenge: challenge, Code: code})
-	if err != nil {
-		t.Fatalf("mfa: %v", err)
+		t.Fatalf("phone login with an authenticator: %v", err)
 	}
 	m, err := client.TenantMembership.Query().Where(tenantmembership.UserID(u.ID), tenantmembership.TenantID(tn.ID)).Only(ctx)
 	if err != nil || strings.Join(m.Services, ",") != "hadia" {
-		t.Fatalf("membership after mfa: %+v %v", m, err)
+		t.Fatalf("membership after phone code: %+v %v", m, err)
 	}
 	claims, err := tokens.Parse(res.AccessToken)
-	if err != nil || strings.Join(claims.UserServices, ",") != "hadia" {
-		t.Fatalf("token: %v %v", claims, err)
+	if err != nil || strings.Join(claims.UserServices, ",") != "hadia" || !claims.HasAMR(AMROTP) || !claims.HasAMR(AMRMFA) {
+		t.Fatalf("token: %+v %v", claims, err)
 	}
 }
 

@@ -143,6 +143,9 @@ func (s *Service) sendSignupPhoneOTP(ctx context.Context, target *PhoneLoginTarg
 // LoginWithPhoneOTP issues a session after the handler has verified the code. The phone is
 // marked verified, since the member has just proven they hold it. A signup target first becomes
 // a member (and, when needed, an account), so its token carries the new membership's services.
+// The phone code counts as the second factor (amr otp + mfa): an account with an authenticator
+// app is not asked for it again, and the MFA policy, refresh and OIDC treat the session as
+// two-factor (owner decision, 2026-12-03).
 func (s *Service) LoginWithPhoneOTP(ctx context.Context, target *PhoneLoginTarget, clientID, ip, ua string) (*AuthResult, error) {
 	if target.Signup != nil {
 		if err := s.completePhoneSignup(ctx, target); err != nil {
@@ -159,6 +162,6 @@ func (s *Service) LoginWithPhoneOTP(ctx context.Context, target *PhoneLoginTarge
 		ClientID:  clientID,
 		IPAddress: ip,
 		UserAgent: ua,
-		AMR:       []string{AMROTP},
+		AMR:       []string{AMROTP, AMRMFA},
 	})
 }

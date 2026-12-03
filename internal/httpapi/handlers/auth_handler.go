@@ -50,7 +50,6 @@ type AuthService interface {
 	StartTikTokOAuth(ctx context.Context, in auth.OAuthStartInput) (string, error)
 	CompleteTikTokOAuth(ctx context.Context, in auth.OAuthCallbackInput) (*auth.AuthResult, error)
 	CompleteSocialMFA(ctx context.Context, in auth.SocialMFAInput) (*auth.AuthResult, error)
-	PhoneMFAChallenge(target *auth.PhoneLoginTarget, clientID string) (string, error)
 	SocialMFAChallengeNonce(challenge string) (nonce string, ttl time.Duration, err error)
 	ListSessions(ctx context.Context, userID uuid.UUID) ([]*ent.Session, error)
 	RevokeSession(ctx context.Context, userID uuid.UUID, sessionID uuid.UUID) error

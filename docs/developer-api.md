@@ -141,7 +141,7 @@ Every sign-in path applies it:
 | Path | Covered, authenticator set up | Covered, no authenticator |
 |------|-------------------------------|---------------------------|
 | Password (`/auth/login`) | `mfa_required`, then resubmit with `totp_code` | Enrolment-only session |
-| Phone code (`/auth/phone/otp/verify`) | 403 `mfa_required` with `mfa_challenge` | Enrolment-only session |
+| Phone code (`/auth/phone/otp/verify`) | Full session: the phone code is the second factor (`amr` `otp`, `mfa`) | Full session, same |
 | Social provider callback | Redirect to `/auth/mfa?challenge=...` | Enrolment-only session |
 | Passkey (`/auth/webauthn/authenticate/finish`) | `{"mfa_required":true,"mfa_challenge":...}` | Enrolment-only session |
 | OIDC (`/authorize`, `/token`) | Session without `mfa`: sent back to sign-in (`reason=mfa_required`); `prompt=none` gets `interaction_required`; the code exchange answers `invalid_grant` | Sent back to sign-in; the code exchange issues an enrolment-only token |
@@ -155,8 +155,9 @@ keep failing closed.
 
 The challenge is finished with `POST /api/v1/auth/oauth/mfa/verify {challenge, totp_code}`.
 Lookup errors fail closed: the code is asked for and a full session is never issued on an error.
-An account with an authenticator is still asked for its code on password, phone and social
-sign-in even when no policy covers it, as before.
+An account with an authenticator is still asked for its code on password and social sign-in
+even when no policy covers it. A phone code sign-in is the exception: proving the phone is the
+second factor, so the authenticator is skipped (owner decision, 2026-12-03).
 
 ### Editing the policy (platform owners only)
 

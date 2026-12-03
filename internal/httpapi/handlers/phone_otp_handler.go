@@ -106,21 +106,9 @@ func (h *AuthHandler) VerifyPhoneOTP(w http.ResponseWriter, r *http.Request) {
 		h.handleError(w, r, err)
 		return
 	}
-	// A phone code replaces the password, so it never bypasses the account's own second factor: an
-	// account with an authenticator app gets no session. The 403 mfa_required (what portals already
-	// handle) now carries a challenge, so a client can ask for the authenticator code and finish with
-	// POST /auth/oauth/mfa/verify, as social sign-ins do. A lookup error fails closed the same way.
-	// A phone that signs up has no account yet (User nil), so there is no second factor to ask for.
-	if target.User != nil {
-		if mfaOn, err := h.service.IsMFAEnabled(r.Context(), target.User.ID); mfaOn || err != nil {
-			details := map[string]any{}
-			if challenge, cerr := h.service.PhoneMFAChallenge(target, req.ClientID); cerr == nil {
-				details["mfa_challenge"] = challenge
-			}
-			writeError(w, http.StatusForbidden, "mfa_required", "This account uses an authenticator app. Enter its code to finish signing in, or sign in with your password.", details)
-			return
-		}
-	}
+	// The code proves the person holds the phone, a second factor in its own right, so an account
+	// with an authenticator app is not asked for that code as well (owner decision, 2026-12-03).
+	// LoginWithPhoneOTP records the session as two-factor.
 	result, err := h.service.LoginWithPhoneOTP(r.Context(), target, req.ClientID, clientIP(r), userAgent(r))
 	if err != nil {
 		h.handleError(w, r, err)

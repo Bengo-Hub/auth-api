@@ -50,7 +50,7 @@ func (f *phoneSignupFakeService) LoginWithPhoneOTP(_ context.Context, t *auth.Ph
 }
 
 func (f *phoneSignupFakeService) IsMFAEnabled(context.Context, uuid.UUID) (bool, error) {
-	panic("a phone that signs up has no account to check for MFA")
+	panic("a phone code sign-in never asks for the authenticator code")
 }
 
 func phoneOTPPost(h http.HandlerFunc, body string) *httptest.ResponseRecorder {
@@ -83,6 +83,17 @@ func TestPhoneSelfSignupHandlers(t *testing.T) {
 		if len(svc.logins) != 1 || svc.logins[0].Signup == nil {
 			t.Fatal("login did not get the signup target")
 		}
+	})
+
+	// Owner decision 2026-12-03: the phone code is the second factor, so a member (who may have an
+	// authenticator app) gets tokens straight away and the handler never checks for one.
+	t.Run("member verify returns tokens without an authenticator step", func(t *testing.T) {
+		_ = h.redis.Set(context.Background(), h.phoneOTPKey("member", "+254711000012"), hashOTP("333333"), time.Minute).Err()
+		rec := phoneOTPPost(h.VerifyPhoneOTP, `{"tenant_slug":"member","phone":"+254711000012","code":"333333","client_id":"hadia-ui"}`)
+		if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "mfa_required") {
+			t.Fatalf("member verify: %d %s", rec.Code, rec.Body)
+		}
+		svc.logins = svc.logins[:1]
 	})
 
 	t.Run("wrong code never reaches signup", func(t *testing.T) {

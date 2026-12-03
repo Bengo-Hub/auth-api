@@ -364,18 +364,19 @@ func TestOtherSignInPathsMFA(t *testing.T) {
 	w := newMFATestWorld(t)
 	ctx := context.Background()
 
+	// The phone code is the second factor (owner decision 2026-12-03): covered staff, with or
+	// without an authenticator, and customers all get a full two-factor session from it.
 	t.Run("phone code", func(t *testing.T) {
-		staff, _ := w.member(t, w.hadia, []string{"hadia_support"}, false)
-		res, err := w.s.LoginWithPhoneOTP(ctx, &PhoneLoginTarget{User: staff, Tenant: w.hadia, Phone: "+254700000101"}, "", "", "")
-		if err != nil {
-			t.Fatal(err)
-		}
-		assertEnrollmentOnly(t, w, res, "otp")
-
-		cust, _ := w.member(t, w.hadia, []string{"customer"}, false)
-		res, err = w.s.LoginWithPhoneOTP(ctx, &PhoneLoginTarget{User: cust, Tenant: w.hadia, Phone: "+254700000102"}, "", "", "")
-		if err != nil || strings.Join(w.claims(t, res).AMR, ",") != "otp" || res.MFAEnrollmentRequired {
-			t.Fatalf("customer: %v %+v", err, res)
+		for i, tc := range []struct {
+			roles   []string
+			withApp bool
+		}{{[]string{"hadia_support"}, false}, {[]string{"hadia_admin"}, true}, {[]string{"customer"}, false}} {
+			u, _ := w.member(t, w.hadia, tc.roles, tc.withApp)
+			phone := "+25470000010" + string(rune('1'+i))
+			res, err := w.s.LoginWithPhoneOTP(ctx, &PhoneLoginTarget{User: u, Tenant: w.hadia, Phone: phone}, "", "", "")
+			if err != nil || strings.Join(w.claims(t, res).AMR, ",") != "otp,mfa" || res.MFAEnrollmentRequired {
+				t.Fatalf("%v: %v %+v", tc.roles, err, res)
+			}
 		}
 	})
 
@@ -395,8 +396,8 @@ func TestOtherSignInPathsMFA(t *testing.T) {
 		}
 	})
 
-	t.Run("social and phone code steps record the second factor", func(t *testing.T) {
-		for _, first := range []string{AMRFederated, AMROTP, AMRPasskey} {
+	t.Run("social and passkey steps record the second factor", func(t *testing.T) {
+		for _, first := range []string{AMRFederated, AMRPasskey} {
 			staff, secret := w.member(t, w.hadia, []string{"hadia_admin"}, true)
 			pending, err := w.s.socialMFAResult(staff, w.hadia, &state.Payload{FirstFactor: first})
 			if err != nil {
