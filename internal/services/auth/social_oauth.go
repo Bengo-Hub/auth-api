@@ -333,8 +333,8 @@ func (s *Service) completeSocialOAuth(ctx context.Context, provider string, in O
 		return nil, err
 	}
 
-	if s.socialMFARequired(ctx, userEntity.ID) {
-		// No session yet: the person confirms the authenticator code first.
+	if s.socialMFARequired(ctx, userEntity) {
+		// No session yet: the person passes the second step first.
 		return s.socialMFAResult(userEntity, tenantEntity, payload)
 	}
 

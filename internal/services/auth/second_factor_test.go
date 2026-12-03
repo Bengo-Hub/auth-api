@@ -1,0 +1,330 @@
+package auth
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math/rand"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/pquerna/otp/totp"
+
+	"github.com/bengobox/auth-api/internal/ent"
+	"github.com/bengobox/auth-api/internal/ent/outboxevent"
+	"github.com/bengobox/auth-api/internal/ent/userphone"
+)
+
+// setSecurityProfile writes recovery contacts and the default method straight into the profile,
+// as the security endpoints would after their codes.
+func setSecurityProfile(t *testing.T, w *mfaTestWorld, u *ent.User, def, email, phone string) *ent.User {
+	t.Helper()
+	now := time.Now().UTC().Format(time.RFC3339)
+	updated, err := w.s.updateProfile(context.Background(), u.ID, func(p map[string]any) {
+		if def != "" {
+			p[ProfileMFADefaultMethod] = def
+		}
+		if email != "" {
+			p[ProfileRecoveryEmail], p[ProfileRecoveryEmailVerifiedAt] = email, now
+		}
+		if phone != "" {
+			p[ProfileRecoveryPhone], p[ProfileRecoveryPhoneVerifiedAt] = phone, now
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return updated
+}
+
+func methodNames(ms []SecondFactorMethod) string {
+	var out []string
+	for _, m := range ms {
+		out = append(out, m.Method)
+	}
+	return strings.Join(out, ",")
+}
+
+func TestSecondFactorMethodsOrder(t *testing.T) {
+	w := newMFATestWorld(t)
+	ctx := context.Background()
+	u, _ := w.member(t, w.plain, []string{"member"}, true)
+
+	if ms, _, _ := w.s.secondFactorMethods(ctx, u); methodNames(ms) != "totp" {
+		t.Fatalf("authenticator only: %s", methodNames(ms))
+	}
+	u = setSecurityProfile(t, w, u, "", "me@example.org", "+254711222333")
+	if ms, _, _ := w.s.secondFactorMethods(ctx, u); methodNames(ms) != "totp,phone,email" {
+		t.Fatalf("no chosen default: %s", methodNames(ms))
+	}
+	u = setSecurityProfile(t, w, u, MFAMethodEmail, "", "")
+	ms, _, _ := w.s.secondFactorMethods(ctx, u)
+	if methodNames(ms) != "email,totp,phone" {
+		t.Fatalf("email default goes first: %s", methodNames(ms))
+	}
+	if ms[0].Destination == "me@example.org" || ms[0].Target() != "me@example.org" {
+		t.Fatalf("destination must be masked, target kept: %+v", ms[0])
+	}
+
+	// A contact without its verified_at never counts.
+	raw, _ := w.client.User.Create().SetEmail(uuid.NewString()[:8] + "@example.com").SetStatus("active").
+		SetProfile(map[string]any{ProfileRecoveryEmail: "x@example.org", ProfileMFADefaultMethod: MFAMethodEmail}).Save(ctx)
+	if ms, owed := w.s.secondFactorOwed(ctx, raw); len(ms) != 0 || owed {
+		t.Fatalf("unverified contact counted: %s %v", methodNames(ms), owed)
+	}
+}
+
+// A password sign-in for an account whose default is email (no authenticator) owes the second step;
+// the first method that passes ends it and the session records pwd, otp and mfa.
+func TestPasswordSignInSecondStepByEmail(t *testing.T) {
+	w := newMFATestWorld(t)
+	ctx := context.Background()
+	u, _ := w.member(t, w.plain, []string{"member"}, false)
+	if _, err := w.login(u, w.plain, ""); err != nil {
+		t.Fatalf("no second factor chosen: plain sign-in expected, got %v", err)
+	}
+	setSecurityProfile(t, w, u, MFAMethodEmail, "me@example.org", "")
+
+	_, err := w.login(u, w.plain, "")
+	var owed *MFARequiredError
+	if !errors.As(err, &owed) || owed.Challenge == "" || methodNames(owed.Methods) != "email" {
+		t.Fatalf("want a challenge for email, got %v", err)
+	}
+
+	ch, err := w.s.SecondFactorChallengeInfo(ctx, owed.Challenge)
+	if err != nil || ch.DefaultMethod != MFAMethodEmail {
+		t.Fatalf("challenge info: %+v %v", ch, err)
+	}
+	if err := w.s.SendSecondFactorCode(ctx, ch, MFAMethodEmail, "123456", time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.s.SendSecondFactorCode(ctx, ch, MFAMethodPhone, "123456", time.Minute); !errors.Is(err, ErrMFAMethodUnavailable) {
+		t.Fatalf("phone is not set up: %v", err)
+	}
+	ev, err := w.client.OutboxEvent.Query().
+		Where(outboxevent.AggregateID(u.ID), outboxevent.EventType("otp.requested")).Only(ctx)
+	if err != nil || !strings.Contains(string(ev.Payload), "me@example.org") {
+		t.Fatalf("email code event: %v", err)
+	}
+
+	if _, err := w.s.CompleteSocialMFA(ctx, SocialMFAInput{Challenge: owed.Challenge, Method: MFAMethodEmail, Code: "123456"}); !errors.Is(err, ErrMFACodeInvalid) {
+		t.Fatalf("an email method without the handler's code check must fail: %v", err)
+	}
+	if _, err := w.s.CompleteSocialMFA(ctx, SocialMFAInput{Challenge: owed.Challenge, Method: MFAMethodTOTP, Code: "123456"}); !errors.Is(err, ErrMFACodeInvalid) {
+		t.Fatalf("no authenticator: %v", err)
+	}
+	res, err := w.s.CompleteSocialMFA(ctx, SocialMFAInput{Challenge: owed.Challenge, Method: MFAMethodEmail, Code: "123456", CodeChecked: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := w.claims(t, res); strings.Join(c.AMR, ",") != "pwd,otp,mfa" {
+		t.Fatalf("amr %v", c.AMR)
+	}
+}
+
+// The authenticator still completes a password challenge (and older clients still resubmit with
+// totp_code); the amr then names totp.
+func TestPasswordSignInSecondStepByAuthenticator(t *testing.T) {
+	w := newMFATestWorld(t)
+	ctx := context.Background()
+	u, secret := w.member(t, w.plain, []string{"member"}, true)
+	setSecurityProfile(t, w, u, MFAMethodPhone, "", "+254711222334")
+
+	_, err := w.login(u, w.plain, "")
+	var owed *MFARequiredError
+	if !errors.As(err, &owed) || methodNames(owed.Methods) != "phone,totp" {
+		t.Fatalf("want phone first then totp: %v %+v", err, owed)
+	}
+	code, _ := totp.GenerateCode(secret, time.Now())
+	res, err := w.s.CompleteSocialMFA(ctx, SocialMFAInput{Challenge: owed.Challenge, Code: code})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := w.claims(t, res); strings.Join(c.AMR, ",") != "pwd,totp,mfa" {
+		t.Fatalf("amr %v", c.AMR)
+	}
+	if res, err := w.login(u, w.plain, code); err != nil || res.AccessToken == "" {
+		t.Fatalf("resubmit with totp_code: %v", err)
+	}
+}
+
+func TestRegistrationCannotSetSecurityKeys(t *testing.T) {
+	in := map[string]any{"name": "A", ProfileRecoveryEmail: "x@example.org", ProfileRecoveryEmailVerifiedAt: "2026-01-01T00:00:00Z", ProfileMFADefaultMethod: "email"}
+	got := withoutRegistrantOnlyKeys(in)
+	if len(got) != 1 || got["name"] != "A" {
+		t.Fatalf("got %v", got)
+	}
+	if len(in) != 4 {
+		t.Fatal("the input must not be changed")
+	}
+}
+
+// phoneSecurityTenant is a phone self-signup tenant (Hadia) with a member holding a verified phone.
+func phoneSecurityMember(t *testing.T, w *mfaTestWorld, withTOTP bool) (*ent.Tenant, *ent.User, string, string) {
+	t.Helper()
+	ctx := context.Background()
+	tn, err := w.client.Tenant.Create().SetName("hadia-ph").SetSlug("hadia-ph-" + uuid.NewString()[:8]).SetStatus("active").
+		SetMetadata(map[string]any{"phone_self_signup": true, "self_signup_role": "customer"}).Save(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, secret := w.member(t, tn, []string{"customer"}, withTOTP)
+	phone := fmt.Sprintf("+2547%08d", rand.Intn(100000000))
+	if _, err := w.client.UserPhone.Create().SetUserID(u.ID).SetPhone(phone).SetIsPrimary(true).SetIsVerified(true).SetVerifiedAt(time.Now()).Save(ctx); err != nil {
+		t.Fatal(err)
+	}
+	return tn, u, secret, phone
+}
+
+// Hadia: a phone sign-in makes the phone the recovery phone and the default method when none is
+// set (sign-up, staff-created owner, older accounts on their next sign-in).
+func TestPhoneSignInSetsSecurityDefaults(t *testing.T) {
+	w := newMFATestWorld(t)
+	ctx := context.Background()
+	tn, u, _, phone := phoneSecurityMember(t, w, false)
+	target, err := w.s.FindPhoneLoginTarget(ctx, tn.Slug, phone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.s.LoginWithPhoneOTP(ctx, target, "", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := w.client.User.Get(ctx, u.ID)
+	prefs := securityPreferences(got)
+	if prefs.RecoveryPhone != phone || prefs.DefaultMethod != MFAMethodPhone {
+		t.Fatalf("defaults not set: %+v", prefs)
+	}
+
+	// A chosen default is never overwritten, and a tenant without phone self-signup changes nothing.
+	_, _ = w.s.updateProfile(ctx, u.ID, func(p map[string]any) { p[ProfileMFADefaultMethod] = MFAMethodEmail })
+	got, _ = w.client.User.Get(ctx, u.ID)
+	w.s.applyPhoneSecurityDefaults(ctx, got, tn, phone)
+	got, _ = w.client.User.Get(ctx, u.ID)
+	if securityPreferences(got).DefaultMethod != MFAMethodEmail {
+		t.Fatal("a chosen default was overwritten")
+	}
+	other, _ := w.member(t, w.plain, []string{"member"}, false)
+	w.s.applyPhoneSecurityDefaults(ctx, other, w.plain, phone)
+	other, _ = w.client.User.Get(ctx, other.ID)
+	if profileStr(other.Profile, ProfileRecoveryPhone) != "" {
+		t.Fatal("a tenant without phone self-signup set a recovery phone")
+	}
+}
+
+func TestLoginWithPhoneTOTP(t *testing.T) {
+	w := newMFATestWorld(t)
+	ctx := context.Background()
+	tn, _, secret, phone := phoneSecurityMember(t, w, true)
+	target, err := w.s.FindPhoneLoginTarget(ctx, tn.Slug, phone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.s.LoginWithPhoneTOTP(ctx, target, "000000", "", "", ""); !errors.Is(err, ErrMFACodeInvalid) {
+		t.Fatalf("wrong code: %v", err)
+	}
+	code, _ := totp.GenerateCode(secret, time.Now())
+	res, err := w.s.LoginWithPhoneTOTP(ctx, target, code, "", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := w.claims(t, res); strings.Join(c.AMR, ",") != "totp,mfa" {
+		t.Fatalf("amr %v", c.AMR)
+	}
+
+	// No authenticator, and a phone that would sign up, answer exactly like a wrong code.
+	tn2, _, _, phone2 := phoneSecurityMember(t, w, false)
+	target2, _ := w.s.FindPhoneLoginTarget(ctx, tn2.Slug, phone2)
+	if _, err := w.s.LoginWithPhoneTOTP(ctx, target2, code, "", "", ""); !errors.Is(err, ErrMFACodeInvalid) {
+		t.Fatalf("no authenticator: %v", err)
+	}
+	if _, err := w.s.LoginWithPhoneTOTP(ctx, &PhoneLoginTarget{Tenant: tn2, Phone: "+254799000000", Signup: &PhoneSignupPolicy{}}, code, "", "", ""); !errors.Is(err, ErrMFACodeInvalid) {
+		t.Fatalf("signup target: %v", err)
+	}
+}
+
+func TestRecoveryTargetAndReset(t *testing.T) {
+	w := newMFATestWorld(t)
+	ctx := context.Background()
+	u, _ := w.member(t, w.plain, []string{"member"}, false)
+	if _, err := w.s.FindRecoveryTarget(ctx, u.Email); !errors.Is(err, ErrInvalidCredentials) {
+		t.Fatalf("no recovery contact must look like no account: %v", err)
+	}
+	if _, err := w.s.FindRecoveryTarget(ctx, "nobody-"+uuid.NewString()[:6]+"@example.com"); !errors.Is(err, ErrInvalidCredentials) {
+		t.Fatalf("unknown: %v", err)
+	}
+	setSecurityProfile(t, w, u, "", "back@example.org", "")
+	target, err := w.s.FindRecoveryTarget(ctx, strings.ToUpper(u.Email))
+	if err != nil || target.Email != "back@example.org" {
+		t.Fatalf("target: %+v %v", target, err)
+	}
+	if ch := w.s.SendRecoveryCode(ctx, target, MFAMethodPhone, "654321", time.Minute); ch != MFAMethodEmail {
+		t.Fatalf("no phone set: falls back to email, got %s", ch)
+	}
+	tok, err := w.s.IssueRecoveryResetToken(ctx, u.ID, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.s.ConfirmPasswordReset(ctx, PasswordResetConfirmInput{Token: tok, NewPassword: "Another-Horse-77"}); err != nil {
+		t.Fatalf("reset with the recovery token: %v", err)
+	}
+
+	// By verified phone too.
+	tn, pu, _, phone := phoneSecurityMember(t, w, false)
+	_ = tn
+	setSecurityProfile(t, w, pu, "", "", phone)
+	if target, err := w.s.FindRecoveryTarget(ctx, phone); err != nil || target.User.ID != pu.ID {
+		t.Fatalf("by phone: %v", err)
+	}
+	_ = w.client.UserPhone.Update().Where(userphone.PhoneEQ(phone)).SetIsVerified(false).Exec(ctx)
+	if _, err := w.s.FindRecoveryTarget(ctx, phone); err == nil {
+		t.Fatal("an unverified phone must not identify an account")
+	}
+}
+
+// Changing a contact or the default method tells the old contacts and the default must be set up.
+func TestSecurityChangesNotifyOldContacts(t *testing.T) {
+	w := newMFATestWorld(t)
+	ctx := context.Background()
+	u, _ := w.member(t, w.plain, []string{"member"}, false)
+	setSecurityProfile(t, w, u, "", "old@example.org", "")
+
+	if err := w.s.SetDefaultMFAMethod(ctx, u.ID, MFAMethodPhone); !errors.Is(err, ErrMFAMethodUnavailable) {
+		t.Fatalf("phone is not set up: %v", err)
+	}
+	if err := w.s.SetRecoveryContact(ctx, u.ID, MFAMethodEmail, "new@example.org"); err != nil {
+		t.Fatal(err)
+	}
+	ev, err := w.client.OutboxEvent.Query().
+		Where(outboxevent.AggregateID(u.ID), outboxevent.EventType("security_changed")).Only(ctx)
+	if err != nil || !strings.Contains(string(ev.Payload), "old@example.org") {
+		t.Fatalf("old contact not told: %v", err)
+	}
+	got, _ := w.client.User.Get(ctx, u.ID)
+	if securityPreferences(got).RecoveryEmail != "new@example.org" {
+		t.Fatal("new contact not stored")
+	}
+	if err := w.s.SetDefaultMFAMethod(ctx, u.ID, MFAMethodEmail); err != nil {
+		t.Fatal(err)
+	}
+	// Removing the contact clears a default that pointed at it.
+	if err := w.s.SetRecoveryContact(ctx, u.ID, MFAMethodEmail, ""); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = w.client.User.Get(ctx, u.ID)
+	if p := securityPreferences(got); p.RecoveryEmail != "" || p.DefaultMethod != "" {
+		t.Fatalf("after removal: %+v", p)
+	}
+
+	// Proofs: the password and nothing else for this account.
+	if err := w.s.VerifySecurityProof(ctx, u.ID, "password", mfaTestPassword, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.s.VerifySecurityProof(ctx, u.ID, "password", "wrong", false); !errors.Is(err, ErrSecurityProofInvalid) {
+		t.Fatal("wrong password accepted")
+	}
+	if err := w.s.VerifySecurityProof(ctx, u.ID, MFAMethodPhone, "", true); !errors.Is(err, ErrSecurityProofInvalid) {
+		t.Fatal("a phone proof without a phone accepted")
+	}
+}

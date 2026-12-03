@@ -51,6 +51,18 @@ type AuthService interface {
 	CompleteTikTokOAuth(ctx context.Context, in auth.OAuthCallbackInput) (*auth.AuthResult, error)
 	CompleteSocialMFA(ctx context.Context, in auth.SocialMFAInput) (*auth.AuthResult, error)
 	SocialMFAChallengeNonce(challenge string) (nonce string, ttl time.Duration, err error)
+	SecondFactorChallengeInfo(ctx context.Context, challenge string) (*auth.SecondFactorChallenge, error)
+	SendSecondFactorCode(ctx context.Context, ch *auth.SecondFactorChallenge, method, otp string, ttl time.Duration) error
+	LoginWithPhoneTOTP(ctx context.Context, target *auth.PhoneLoginTarget, code, clientID, ip, ua string) (*auth.AuthResult, error)
+	FindRecoveryTarget(ctx context.Context, identifier string) (*auth.RecoveryTarget, error)
+	SendRecoveryCode(ctx context.Context, target *auth.RecoveryTarget, channel, otp string, ttl time.Duration) string
+	IssueRecoveryResetToken(ctx context.Context, userID uuid.UUID, ip, ua string) (string, error)
+	SecuritySettings(ctx context.Context, userID uuid.UUID) (*auth.SecuritySettingsView, error)
+	SendSecurityProofCode(ctx context.Context, userID, tenantID uuid.UUID, method, otp string, ttl time.Duration) error
+	SendSecurityContactCode(ctx context.Context, userID, tenantID uuid.UUID, kind, dest, otp string, ttl time.Duration) error
+	VerifySecurityProof(ctx context.Context, userID uuid.UUID, method, secret string, codeChecked bool) error
+	SetRecoveryContact(ctx context.Context, userID uuid.UUID, kind, value string) error
+	SetDefaultMFAMethod(ctx context.Context, userID uuid.UUID, method string) error
 	ListSessions(ctx context.Context, userID uuid.UUID) ([]*ent.Session, error)
 	RevokeSession(ctx context.Context, userID uuid.UUID, sessionID uuid.UUID) error
 	SessionIDForRefreshToken(ctx context.Context, refreshToken string) (uuid.UUID, error)
@@ -449,11 +461,21 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		var mfaErr *auth.MFARequiredError
 		if errors.As(err, &mfaErr) {
-			writeJSON(w, http.StatusOK, map[string]any{
+			// mfa_method is the default method; mfa_challenge opens the shared second step
+			// (/auth/mfa in the accounts app), where any of mfa_methods may complete it.
+			body := map[string]any{
 				"mfa_required": true,
-				"mfa_method":   "totp",
+				"mfa_method":   auth.MFAMethodTOTP,
 				"user_id":      mfaErr.UserID.String(),
-			})
+			}
+			if len(mfaErr.Methods) > 0 {
+				body["mfa_method"] = mfaErr.Methods[0].Method
+				body["mfa_methods"] = mfaErr.Methods
+			}
+			if mfaErr.Challenge != "" {
+				body["mfa_challenge"] = mfaErr.Challenge
+			}
+			writeJSON(w, http.StatusOK, body)
 			return
 		}
 		h.handleError(w, r, err)
@@ -709,29 +731,51 @@ func (h *AuthHandler) setSessionCookie(w http.ResponseWriter, r *http.Request, r
 // socialMFAMaxAttempts is how many wrong codes one challenge accepts before it is dead.
 const socialMFAMaxAttempts = 5
 
-// SocialMFAVerify is the second step of a social sign-in for an account with an authenticator app.
-// POST /api/v1/auth/oauth/mfa/verify {challenge, totp_code}. The session cookie is set only here,
-// after the code checks out. A challenge allows a few attempts and works once.
+// SocialMFAVerify is the second step of any sign-in that owes a second factor (password, social or
+// passkey first). POST /api/v1/auth/oauth/mfa/verify {challenge, method, code}; method is totp
+// (the default), email or phone, and older clients may still send totp_code. The session cookie is
+// set only here, after the code checks out. A challenge allows a few attempts across all methods
+// and works once, so the first method that passes ends the step.
 func (h *AuthHandler) SocialMFAVerify(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Challenge string `json:"challenge"`
+		Method    string `json:"method"`
+		Code      string `json:"code"`
 		TOTPCode  string `json:"totp_code"`
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil || req.Challenge == "" || req.TOTPCode == "" {
-		writeError(w, http.StatusBadRequest, "invalid_request", "challenge and totp_code are required", nil)
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", "challenge and code are required", nil)
 		return
 	}
-	nonce, ttl, err := h.service.SocialMFAChallengeNonce(req.Challenge)
+	code := strings.TrimSpace(req.Code)
+	if code == "" {
+		code = strings.TrimSpace(req.TOTPCode)
+	}
+	h.verifySecondFactor(w, r, req.Challenge, req.Method, code)
+}
+
+// verifySecondFactor is the shared second step behind /auth/oauth/mfa/verify and
+// /auth/recovery/verify with a challenge.
+func (h *AuthHandler) verifySecondFactor(w http.ResponseWriter, r *http.Request, challenge, method, code string) {
+	method = strings.ToLower(strings.TrimSpace(method))
+	if method == "" {
+		method = auth.MFAMethodTOTP
+	}
+	if challenge == "" || code == "" {
+		writeError(w, http.StatusBadRequest, "invalid_request", "challenge and code are required", nil)
+		return
+	}
+	nonce, ttl, err := h.service.SocialMFAChallengeNonce(challenge)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "challenge_invalid", "this sign-in has expired, start again", nil)
 		return
 	}
 	// Attempt limit and one-time use live in Redis so every pod agrees. Without Redis the 5 minute
-	// challenge lifetime is the only bound.
+	// challenge lifetime is the only bound (and the code methods are unavailable).
 	var usedKey string
 	if h.redis != nil && h.redisNamespace != "" {
 		attemptsKey := h.redisNamespace + ":social_mfa_attempts:" + nonce
-		usedKey = h.redisNamespace + ":social_mfa_used:" + nonce
+		usedKey = h.socialMFAUsedKey(nonce)
 		if n, _ := h.redis.Exists(r.Context(), usedKey).Result(); n > 0 {
 			writeError(w, http.StatusBadRequest, "challenge_invalid", "this sign-in has already been used, start again", nil)
 			return
@@ -748,15 +792,38 @@ func (h *AuthHandler) SocialMFAVerify(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	result, err := h.service.CompleteSocialMFA(r.Context(), auth.SocialMFAInput{
-		Challenge: req.Challenge,
-		Code:      req.TOTPCode,
+	in := auth.SocialMFAInput{
+		Challenge: challenge,
+		Method:    method,
+		Code:      code,
 		IPAddress: clientIP(r),
 		UserAgent: userAgent(r),
-	})
+	}
+	switch method {
+	case auth.MFAMethodTOTP:
+	case auth.MFAMethodEmail, auth.MFAMethodPhone:
+		if h.redis == nil || h.redisNamespace == "" {
+			writeError(w, http.StatusServiceUnavailable, "unavailable", "codes are not available, use your authenticator app", nil)
+			return
+		}
+		if res := h.checkCode(r.Context(), h.mfaChallengeCodeKey(nonce, method), code); res != codeOK {
+			writeCodeError(w, res, "code")
+			return
+		}
+		in.CodeChecked = true
+	default:
+		writeError(w, http.StatusBadRequest, "invalid_method", "method must be totp, email or phone", nil)
+		return
+	}
+
+	result, err := h.service.CompleteSocialMFA(r.Context(), in)
 	if err != nil {
 		if errors.Is(err, auth.ErrMFACodeInvalid) {
-			writeError(w, http.StatusUnauthorized, "invalid_totp", "invalid authenticator code", nil)
+			if method == auth.MFAMethodTOTP {
+				writeError(w, http.StatusUnauthorized, "invalid_totp", "invalid authenticator code", nil)
+			} else {
+				writeError(w, http.StatusUnauthorized, "code_invalid", "The code is incorrect.", nil)
+			}
 			return
 		}
 		h.handleError(w, r, err)
@@ -764,6 +831,8 @@ func (h *AuthHandler) SocialMFAVerify(w http.ResponseWriter, r *http.Request) {
 	}
 	if usedKey != "" {
 		h.redis.Set(r.Context(), usedKey, "1", ttl)
+		// The other methods' codes die with the challenge.
+		h.redis.Del(r.Context(), h.mfaChallengeCodeKey(nonce, auth.MFAMethodEmail), h.mfaChallengeCodeKey(nonce, auth.MFAMethodPhone))
 	}
 	h.setSessionCookie(w, r, result)
 	writeJSON(w, http.StatusOK, map[string]any{"return_to": result.ReturnTo})

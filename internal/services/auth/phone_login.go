@@ -156,6 +156,10 @@ func (s *Service) LoginWithPhoneOTP(ctx context.Context, target *PhoneLoginTarge
 	_ = s.entClient.UserPhone.Update().
 		Where(userphone.PhoneEQ(target.Phone), userphone.UserIDEQ(target.User.ID), userphone.IsVerifiedEQ(false)).
 		SetIsVerified(true).SetVerifiedAt(now).Exec(ctx)
+	// In a phone self-signup tenant (Hadia) the proven phone becomes the recovery phone and the
+	// default second-factor method when none is set: at sign-up, for a phone staff put on an
+	// owner's account, and for older accounts on their next sign-in.
+	s.applyPhoneSecurityDefaults(ctx, target.User, target.Tenant, target.Phone)
 	return s.issueSession(ctx, issueSessionInput{
 		User:      target.User,
 		Tenant:    target.Tenant,

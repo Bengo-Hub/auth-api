@@ -24,39 +24,30 @@ const socialMFAChallengeTTL = 5 * time.Minute
 // ErrMFACodeInvalid is returned when the authenticator code does not match.
 var ErrMFACodeInvalid = errors.New("invalid authenticator code")
 
-// SocialMFAInput is the second step of a social sign-in for an account with an authenticator app.
+// SocialMFAInput is the second step of a sign-in that owes a second factor (password, social or
+// passkey first). Method is totp (the default, for older clients), email or phone.
 type SocialMFAInput struct {
 	Challenge string
+	Method    string
 	Code      string
-	IPAddress string
-	UserAgent string
+	// CodeChecked is set by the handler when it has verified an email or phone code with the
+	// shared code engine. The service never accepts an email or phone method without it.
+	CodeChecked bool
+	IPAddress   string
+	UserAgent   string
 }
 
-// socialMFARequired reports whether the account owes an authenticator code. A lookup error fails
-// closed (the code is asked for) rather than skipping a second factor.
-func (s *Service) socialMFARequired(ctx context.Context, userID uuid.UUID) bool {
-	on, err := s.IsMFAEnabled(ctx, userID)
-	return err != nil || on
+// socialMFARequired reports whether the account owes a second factor (secondFactorOwed). A lookup
+// error fails closed (the step is asked for) rather than skipping a second factor.
+func (s *Service) socialMFARequired(ctx context.Context, u *ent.User) bool {
+	_, owed := s.secondFactorOwed(ctx, u)
+	return owed
 }
 
 // socialMFAResult is what a provider callback returns instead of a session when the account has
 // MFA: no tokens, only a short-lived signed challenge the browser exchanges with the code.
 func (s *Service) socialMFAResult(userEntity *ent.User, tenantEntity *ent.Tenant, payload *state.Payload) (*AuthResult, error) {
-	firstFactor := payload.FirstFactor
-	if firstFactor == "" {
-		firstFactor = AMRFederated
-	}
-	challenge, err := state.Encode(s.cfg.Security.OAuthStateSecret, state.Payload{
-		TenantSlug:  tenantEntity.Slug,
-		ClientID:    payload.ClientID,
-		Portal:      payload.Portal,
-		Flow:        defaultFlow(payload.Flow),
-		Nonce:       randomNonce(),
-		ReturnTo:    payload.ReturnTo,
-		Purpose:     state.PurposeSocialMFA,
-		UserID:      userEntity.ID.String(),
-		FirstFactor: firstFactor,
-	}, socialMFAChallengeTTL)
+	challenge, err := s.encodeSecondFactorChallenge(userEntity, tenantEntity, *payload)
 	if err != nil {
 		return nil, fmt.Errorf("encode social mfa challenge: %w", err)
 	}
@@ -86,9 +77,15 @@ func (s *Service) SocialMFAChallengeNonce(challenge string) (string, time.Durati
 	return payload.Nonce, socialMFAChallengeTTL, nil
 }
 
-// CompleteSocialMFA finishes a social sign-in: the provider step already proved who the person is, and
-// here they prove the authenticator code before any session exists.
+// CompleteSocialMFA finishes a sign-in that owes a second factor: the first step already proved who
+// the person is, and here they prove one second-factor method before any session exists. The first
+// method that passes ends the step (the handler marks the challenge used), and the session amr is
+// the first factor, the method's amr and mfa.
 func (s *Service) CompleteSocialMFA(ctx context.Context, in SocialMFAInput) (*AuthResult, error) {
+	method := strings.ToLower(strings.TrimSpace(in.Method))
+	if method == "" {
+		method = MFAMethodTOTP
+	}
 	payload, err := s.decodeSocialMFAChallenge(in.Challenge)
 	if err != nil {
 		return nil, err
@@ -116,16 +113,28 @@ func (s *Service) CompleteSocialMFA(ctx context.Context, in SocialMFAInput) (*Au
 		return nil, ErrTenantMembershipRequired
 	}
 
-	rec, err := s.entClient.MFATOTPSecret.Query().
-		Where(mfatotpsecret.UserID(userEntity.ID), mfatotpsecret.EnabledAtNotNil()).
-		Only(ctx)
-	if err != nil {
-		// MFA was turned off between the two steps, or the lookup failed: never fall through to a session.
-		return nil, ErrMFACodeInvalid
-	}
-	code := strings.TrimSpace(in.Code)
-	if code == "" || !totp.Validate(code, rec.Secret) {
-		s.auditSecurityEvent(ctx, userEntity, tenantEntity, "auth.oauth.mfa.failed", map[string]any{"reason": "bad_code"}, in.IPAddress, in.UserAgent)
+	switch method {
+	case MFAMethodTOTP:
+		rec, err := s.entClient.MFATOTPSecret.Query().
+			Where(mfatotpsecret.UserID(userEntity.ID), mfatotpsecret.EnabledAtNotNil()).
+			Only(ctx)
+		if err != nil {
+			// MFA was turned off between the two steps, or the lookup failed: never fall through to a session.
+			return nil, ErrMFACodeInvalid
+		}
+		code := strings.TrimSpace(in.Code)
+		if code == "" || !totp.Validate(code, rec.Secret) {
+			s.auditSecurityEvent(ctx, userEntity, tenantEntity, "auth.oauth.mfa.failed", map[string]any{"reason": "bad_code"}, in.IPAddress, in.UserAgent)
+			return nil, ErrMFACodeInvalid
+		}
+	case MFAMethodEmail, MFAMethodPhone:
+		// The handler checked the code; the method must still be set up (a contact removed between
+		// the send and the verify no longer counts).
+		methods, _, _ := s.secondFactorMethods(ctx, userEntity)
+		if _, ok := findMethod(methods, method); !ok || !in.CodeChecked {
+			return nil, ErrMFACodeInvalid
+		}
+	default:
 		return nil, ErrMFACodeInvalid
 	}
 	firstFactor := payload.FirstFactor
@@ -140,7 +149,7 @@ func (s *Service) CompleteSocialMFA(ctx context.Context, in SocialMFAInput) (*Au
 		IPAddress: in.IPAddress,
 		UserAgent: in.UserAgent,
 		Scopes:    s.cfg.Token.DefaultScopes,
-		AMR:       withSecondFactor(firstFactor),
+		AMR:       withSecondFactorMethod(firstFactor, method),
 	})
 	if err != nil {
 		return nil, err
@@ -154,6 +163,7 @@ func (s *Service) CompleteSocialMFA(ctx context.Context, in SocialMFAInput) (*Au
 		"tenant_id":   tenantEntity.ID.String(),
 		"tenant_slug": tenantEntity.Slug,
 		"method":      "social_mfa",
+		"mfa_method":  method,
 		"ip_address":  in.IPAddress,
 	})
 	return result, nil

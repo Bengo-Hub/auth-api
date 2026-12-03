@@ -113,6 +113,13 @@ type AuthHandlers struct {
 	TikTokOAuthCallback                                http.HandlerFunc
 	MicrosoftOAuthStart                                http.HandlerFunc
 	SocialMFAVerify                                    http.HandlerFunc
+	SocialMFAMethods, SocialMFASendCode                http.HandlerFunc
+	VerifyPhoneTOTP                                    http.HandlerFunc
+	RecoveryStart, RecoveryVerify                      http.HandlerFunc
+	GetMySecurity, SendMySecurityProofCode             http.HandlerFunc
+	SendMySecurityContactCode                          http.HandlerFunc
+	SetMyRecoveryEmail, SetMyRecoveryPhone             http.HandlerFunc
+	SetMyDefaultMFAMethod                              http.HandlerFunc
 	MicrosoftOAuthCallback                             http.HandlerFunc
 	WellKnownConfig                                    http.HandlerFunc
 	JWKS                                               http.HandlerFunc
@@ -341,6 +348,15 @@ func NewRouter(deps RouterDeps) http.Handler {
 				r.With(sensitive).Post("/phone/otp/request", deps.AuthHandlers.RequestPhoneOTP)
 				r.With(sensitive).Post("/phone/otp/verify", deps.AuthHandlers.VerifyPhoneOTP)
 			}
+			// The authenticator in place of a phone code that did not arrive (same generic answer).
+			if deps.AuthHandlers.VerifyPhoneTOTP != nil {
+				r.With(sensitive).Post("/phone/totp/verify", deps.AuthHandlers.VerifyPhoneTOTP)
+			}
+			// Recovery by a code to the recovery email or phone (never reveals whether the account exists).
+			if deps.AuthHandlers.RecoveryStart != nil {
+				r.With(sensitive).Post("/recovery/start", deps.AuthHandlers.RecoveryStart)
+				r.With(sensitive).Post("/recovery/verify", deps.AuthHandlers.RecoveryVerify)
+			}
 			// Authenticated verification for EXISTING accounts (the verify-email banner /
 			// dialog). Also replaces a placeholder address with the newly-proven real one.
 			if deps.RequireAuthHandler != nil && deps.AuthHandlers.SendMyEmailCode != nil {
@@ -371,6 +387,10 @@ func NewRouter(deps RouterDeps) http.Handler {
 			r.With(callbackAuth).Get("/oauth/github/callback", deps.AuthHandlers.GitHubOAuthCallback)
 			r.Post("/oauth/microsoft/start", deps.AuthHandlers.MicrosoftOAuthStart)
 			r.With(sensitive).Post("/oauth/mfa/verify", deps.AuthHandlers.SocialMFAVerify)
+			if deps.AuthHandlers.SocialMFAMethods != nil {
+				r.With(sensitive).Post("/oauth/mfa/methods", deps.AuthHandlers.SocialMFAMethods)
+				r.With(sensitive).Post("/oauth/mfa/send", deps.AuthHandlers.SocialMFASendCode)
+			}
 			r.With(callbackAuth).Get("/oauth/microsoft/callback", deps.AuthHandlers.MicrosoftOAuthCallback)
 			if deps.AuthHandlers.TikTokOAuthStart != nil {
 				r.Post("/oauth/tiktok/start", deps.AuthHandlers.TikTokOAuthStart)
@@ -453,6 +473,18 @@ func NewRouter(deps RouterDeps) http.Handler {
 						r.With(sensitive).Post("/verify-code", deps.AuthHandlers.VerifyMyPhoneCode)
 						r.Post("/{id}/primary", deps.AuthHandlers.SetPrimaryMyPhone)
 						r.Delete("/{id}", deps.AuthHandlers.DeleteMyPhone)
+					})
+				}
+				// Recovery contacts and the default second-factor method: a code to the new
+				// contact plus a fresh proof of one current factor.
+				if deps.AuthHandlers.GetMySecurity != nil {
+					r.Route("/me/security", func(r chi.Router) {
+						r.Get("/", deps.AuthHandlers.GetMySecurity)
+						r.With(sensitive).Post("/proof/send-code", deps.AuthHandlers.SendMySecurityProofCode)
+						r.With(sensitive).Post("/contact/send-code", deps.AuthHandlers.SendMySecurityContactCode)
+						r.With(sensitive).Post("/recovery-email", deps.AuthHandlers.SetMyRecoveryEmail)
+						r.With(sensitive).Post("/recovery-phone", deps.AuthHandlers.SetMyRecoveryPhone)
+						r.With(sensitive).Post("/default-method", deps.AuthHandlers.SetMyDefaultMFAMethod)
 					})
 				}
 				r.Route("/otp", func(r chi.Router) {

@@ -270,6 +270,11 @@ type LoginInput struct {
 // with the code.
 type MFARequiredError struct {
 	UserID uuid.UUID
+	// Challenge is the signed second-step challenge (empty when it could not be signed; the
+	// client then resubmits with totp_code as before).
+	Challenge string
+	// Methods are the account's second-factor methods, the default first.
+	Methods []SecondFactorMethod
 }
 
 func (e *MFARequiredError) Error() string { return "authenticator code required" }
@@ -1186,15 +1191,22 @@ func (s *Service) Login(ctx context.Context, in LoginInput) (*AuthResult, error)
 		return nil, fmt.Errorf("verify membership: %w", err)
 	}
 
-	// The authenticator code is checked here, before any session exists, so the session can record
-	// that a second factor was proven. A lookup error fails closed: the code is asked for and,
-	// without a readable secret, never accepted.
+	// The second factor is checked here, before any session exists, so the session can record that
+	// it was proven. A lookup error fails closed: the code is asked for and, without a readable
+	// secret, never accepted. Without a code the answer carries a challenge for the shared second
+	// step (POST /auth/oauth/mfa/verify), where any of the account's methods may complete it; an
+	// older client may still resubmit the password with totp_code.
 	amr := []string{AMRPassword}
-	mfaOn, mfaErr := s.IsMFAEnabled(ctx, userEntity.ID)
-	if mfaOn || mfaErr != nil {
+	if methods, owed := s.secondFactorOwed(ctx, userEntity); owed {
 		code := strings.TrimSpace(in.TOTPCode)
 		if code == "" {
-			return nil, &MFARequiredError{UserID: userEntity.ID}
+			owedErr := &MFARequiredError{UserID: userEntity.ID, Methods: methods}
+			if challenge, cErr := s.encodeSecondFactorChallenge(userEntity, tenantEntity, state.Payload{
+				ClientID: in.ClientID, Portal: s.isPortalOrigin(in.Origin), FirstFactor: AMRPassword,
+			}); cErr == nil {
+				owedErr.Challenge = challenge
+			}
+			return nil, owedErr
 		}
 		rec, recErr := s.entClient.MFATOTPSecret.Query().
 			Where(mfatotpsecret.UserID(userEntity.ID), mfatotpsecret.EnabledAtNotNil()).

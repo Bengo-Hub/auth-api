@@ -140,8 +140,9 @@ Every sign-in path applies it:
 
 | Path | Covered, authenticator set up | Covered, no authenticator |
 |------|-------------------------------|---------------------------|
-| Password (`/auth/login`) | `mfa_required`, then resubmit with `totp_code` | Enrolment-only session |
+| Password (`/auth/login`) | `mfa_required` with `mfa_challenge` and `mfa_methods`; finish on the second step below (older clients may resubmit with `totp_code`) | Enrolment-only session |
 | Phone code (`/auth/phone/otp/verify`) | Full session: the phone code is the second factor (`amr` `otp`, `mfa`) | Full session, same |
+| Phone and authenticator (`/auth/phone/totp/verify`) | Full session (`amr` `totp`, `mfa`), for when the WhatsApp code did not arrive | Same generic refusal as a wrong code |
 | Social provider callback | Redirect to `/auth/mfa?challenge=...` | Enrolment-only session |
 | Passkey (`/auth/webauthn/authenticate/finish`) | `{"mfa_required":true,"mfa_challenge":...}` | Enrolment-only session |
 | OIDC (`/authorize`, `/token`) | Session without `mfa`: sent back to sign-in (`reason=mfa_required`); `prompt=none` gets `interaction_required`; the code exchange answers `invalid_grant` | Sent back to sign-in; the code exchange issues an enrolment-only token |
@@ -153,11 +154,57 @@ from a logged-out or revoked session cannot renew itself. On a refresh a lookup 
 (retry) instead of `mfa_required`, so a brief database error signs nobody out; the sign-in paths
 keep failing closed.
 
-The challenge is finished with `POST /api/v1/auth/oauth/mfa/verify {challenge, totp_code}`.
 Lookup errors fail closed: the code is asked for and a full session is never issued on an error.
-An account with an authenticator is still asked for its code on password and social sign-in
-even when no policy covers it. A phone code sign-in is the exception: proving the phone is the
-second factor, so the authenticator is skipped (owner decision, 2026-12-03).
+An account with an authenticator is still asked for its second factor on password and social
+sign-in even when no policy covers it. A phone code sign-in is the exception: proving the phone is
+the second factor, so the authenticator is skipped (owner decision, 2026-12-03).
+
+### The second step (default method and alternatives)
+
+Since 3 December 2026 one second-factor engine serves password, social and passkey sign-in. An
+account has up to three methods: the authenticator app (`totp`), a code to its verified recovery
+email (`email`) and a WhatsApp code to its verified recovery phone (`phone`). It picks one as its
+default; with none picked the default is the authenticator, then the phone, then the email. The
+second step is owed when the account has an authenticator, or when it picked `email` or `phone` as
+its default (and that contact is verified).
+
+| Call | Body | Answer |
+|------|------|--------|
+| `POST /api/v1/auth/oauth/mfa/methods` | `{challenge}` | `{default_method, methods: [{method, destination}], code_ttl}`, destinations masked |
+| `POST /api/v1/auth/oauth/mfa/send` | `{challenge, method}` (`email` or `phone`) | `{sent, expires_in}`; also the resend |
+| `POST /api/v1/auth/oauth/mfa/verify` | `{challenge, method, code}` (`method` defaults to `totp`; `totp_code` still accepted) | Sets the session cookie, `{return_to}` |
+
+The first method that passes ends the step: the challenge is then used, and any other method's code
+dies with it. A challenge lives 5 minutes and allows 5 attempts across all methods; each code
+allows 5 guesses; an account gets 5 codes per 10 minutes, a resend included. The session `amr` is
+the first factor, the method's value (`totp`, or `otp` for an email or WhatsApp code) and `mfa`,
+for example `["pwd","otp","mfa"]`.
+
+### Recovery and security settings
+
+A recovery contact never signs anyone in on its own. It resets a forgotten password, or stands in
+for a lost authenticator on the second step.
+
+| Call | Body | Answer |
+|------|------|--------|
+| `POST /api/v1/auth/recovery/start` | `{identifier, channel?}` (sign-in email or verified phone) | Always `{sent: true, expires_in}`; a code goes to the recovery phone or email when the account has one |
+| `POST /api/v1/auth/recovery/verify` | `{identifier, code}` | `{reset_token}` for `POST /auth/password-reset/confirm` |
+| `POST /api/v1/auth/recovery/verify` | `{challenge, method, code}` | Same as `/auth/oauth/mfa/verify` |
+| `GET /api/v1/auth/me/security` | | Default method, methods, recovery contacts, `proof_methods` |
+| `POST /api/v1/auth/me/security/proof/send-code` | `{method}` (`email` or `phone`) | A code to a current contact, to prove a change |
+| `POST /api/v1/auth/me/security/contact/send-code` | `{kind, value}` | A code to the new recovery email or phone |
+| `POST /api/v1/auth/me/security/recovery-email` | `{email, code, proof: {method, code}}` | The new settings; an empty `email` removes it |
+| `POST /api/v1/auth/me/security/recovery-phone` | `{phone, code, proof: {method, code}}` | Same for the phone |
+| `POST /api/v1/auth/me/security/default-method` | `{method, proof: {method, code}}` | The method must be set up |
+
+A change needs the code sent to the new contact plus a fresh proof of one current factor
+(`password`, `totp`, or a code to a current `email` or `phone`). Wrong proofs are capped at 5 per 10
+minutes per account. After a change auth-api publishes `auth.user.security_changed` with the old
+contacts in `notify_emails` and `notify_phones`. The preferences live in the user's profile
+(`mfa_default_method`, `recovery_email`, `recovery_phone`, each contact with its `*_verified_at`);
+registration and profile edits cannot set them. In a phone self-signup tenant (Hadia) a phone
+sign-in makes the phone the recovery phone, and the default method when none is set and the account
+has no authenticator; older accounts get this on their next phone sign-in.
 
 ### Editing the policy (platform owners only)
 

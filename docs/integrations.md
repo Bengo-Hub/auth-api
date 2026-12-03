@@ -426,8 +426,8 @@ r.Use(authMiddleware.RequireAuth)
     active member of that tenant, so the endpoint cannot create accounts or reveal which numbers
     exist. The answer never says which channel was used, for the same reason.
   - `POST /api/v1/auth/phone/otp/verify` `{tenant_slug, phone, code, client_id}` returns the
-    standard token pair and marks the phone verified. An account with an authenticator app must
-    use its password.
+    standard token pair and marks the phone verified. The phone code counts as the second factor
+    (2026-12-03), so an account with an authenticator app is not asked for it.
   - Codes use the email code engine: SHA-256 hash in Redis, 5 minute expiry, 5 attempts per
     code, 5 sends per phone per 10 minutes, plus the sensitive IP limit on the routes.
   - Delivery (2026-10-08): email first, WhatsApp as the fallback. `auth.user.otp.requested`
@@ -490,6 +490,17 @@ r.Use(authMiddleware.RequireAuth)
 - The phone code is the second factor (owner decision, 2026-12-03): an account with an
   authenticator app that signs in or joins by phone code is not asked for the authenticator code,
   and the session records `amr` `otp` and `mfa`.
+- Authenticator fallback (2026-12-03): when the WhatsApp code does not arrive, hadia-ui offers
+  `POST /api/v1/auth/phone/totp/verify` `{tenant_slug, phone, totp_code, client_id}`. It returns
+  the standard token pair (`amr` `totp`, `mfa`) for a member with an authenticator; an unknown
+  phone, a member without one and a wrong code all get the same 401 `invalid_totp`, and 5 wrong
+  codes per phone in 10 minutes answer 429.
+- Recovery phone and default method (2026-12-03): a phone sign-in in a phone self-signup tenant
+  makes the phone the account's `recovery_phone` and, when the account chose no default and has no
+  authenticator, its `mfa_default_method` (`phone`). This covers the sign-up phone, the phone staff
+  put on an owner's registry account (verified at the owner's first phone sign-in), and older
+  accounts on their next sign-in. Owners change these in the accounts app, Profile, Security tab;
+  hadia-ui links there.
 - Owner routes in hadia-api also need the tenant's plan to carry the `hadia` service tag
   (`RequireServiceAccess("hadia")` reads the plan tags); that plan is subscriptions-api task P1.
 - Staff roles `hadia_admin`, `hadia_finance`, `hadia_support` (scope `hadia`) are seeded with

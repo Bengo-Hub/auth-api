@@ -321,15 +321,19 @@ func (h *UserHandler) AdminUpdateUser(w http.ResponseWriter, r *http.Request) {
 	if req.Profile != nil {
 		// account_type changes only through the audited account-type endpoint: the profile edit
 		// keeps whatever the account has now, whatever the body says.
+		// The security preferences (recovery contacts, default second-factor method) likewise
+		// change only through the account's own security settings, after a code proves them.
 		profile := make(map[string]any, len(req.Profile)+1)
 		for k, v := range req.Profile {
-			if k != memberkind.ProfileKey {
+			if k != memberkind.ProfileKey && !auth.IsSecurityProfileKey(k) {
 				profile[k] = v
 			}
 		}
 		if current, cErr := h.ent.User.Get(r.Context(), userID); cErr == nil {
-			if v, ok := current.Profile[memberkind.ProfileKey]; ok {
-				profile[memberkind.ProfileKey] = v
+			for k, v := range current.Profile {
+				if k == memberkind.ProfileKey || auth.IsSecurityProfileKey(k) {
+					profile[k] = v
+				}
 			}
 		} else if ent.IsNotFound(cErr) {
 			writeError(w, http.StatusNotFound, "not_found", "user not found", nil)
