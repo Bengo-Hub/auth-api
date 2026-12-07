@@ -1065,6 +1065,13 @@ func (h *AdminHandler) UpdateTenant(w http.ResponseWriter, r *http.Request) {
 					}
 					continue
 				}
+				if k == MetadataKeyGoogleReview {
+					if err := applyGoogleReviewMetadata(metadata, v); err != nil {
+						writeError(w, http.StatusBadRequest, "invalid_google_review_url", err.Error(), nil)
+						return
+					}
+					continue
+				}
 				if k == MetadataKeyOpeningHours {
 					if err := applyTenantOpeningHoursMetadata(metadata, v); err != nil {
 						writeError(w, http.StatusBadRequest, "invalid_opening_hours", err.Error(), nil)
