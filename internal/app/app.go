@@ -506,6 +506,7 @@ func New(ctx context.Context, cfg *config.Config, logger *zap.Logger) (*App, err
 			AdminBackfillCustomerServices: adminHandler.BackfillCustomerServices,
 			S2SListTenantUsers:            adminHandler.S2SListTenantUsers,
 			S2STenantBillingContact:       adminHandler.S2STenantBillingContact,
+			S2SSetGoogleReview:            adminHandler.S2SSetGoogleReview,
 			S2STenantsReach:               adminHandler.S2STenantsReach,
 			S2SUserEmailVerification:      adminHandler.S2SUserEmailVerification,
 			S2SMFAStatus:                  adminHandler.S2SMFAStatus,

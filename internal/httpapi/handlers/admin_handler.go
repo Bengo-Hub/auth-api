@@ -1065,6 +1065,9 @@ func (h *AdminHandler) UpdateTenant(w http.ResponseWriter, r *http.Request) {
 					}
 					continue
 				}
+				if k == MetadataKeyGoogleReviewSource {
+					continue // server-owned: set with the link, never from the form
+				}
 				if k == MetadataKeyGoogleReview {
 					if err := applyGoogleReviewMetadata(metadata, v); err != nil {
 						writeError(w, http.StatusBadRequest, "invalid_google_review_url", err.Error(), nil)

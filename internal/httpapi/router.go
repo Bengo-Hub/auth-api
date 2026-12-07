@@ -208,6 +208,8 @@ type AuthHandlers struct {
 	S2SListTenantUsers http.HandlerFunc
 	// S2STenantBillingContact answers which phone a tenant's billing messages go to.
 	S2STenantBillingContact http.HandlerFunc
+	// S2SSetGoogleReview fills the tenant's Google review link from a connected Business Profile.
+	S2SSetGoogleReview http.HandlerFunc
 	// S2STenantsReach pages through tenants (or one tenant's staff) with ordered contacts for
 	// notifications-api broadcasts.
 	S2STenantsReach http.HandlerFunc
@@ -872,6 +874,11 @@ func NewRouter(deps RouterDeps) http.Handler {
 			// sends subscription invoices and payment reminders there over WhatsApp.
 			if deps.AuthHandlers.S2STenantBillingContact != nil {
 				r.Get("/api/v1/s2s/{tenant}/billing-contact", deps.AuthHandlers.S2STenantBillingContact)
+			}
+			// S2S Google review link from a connected Business Profile (ordering-backend); a link a
+			// person pasted is never replaced.
+			if deps.AuthHandlers.S2SSetGoogleReview != nil {
+				r.Put("/api/v1/s2s/{tenant}/google-review", deps.AuthHandlers.S2SSetGoogleReview)
 			}
 			// S2S broadcast reach (owners and admins with verified contacts first, then the tenant's
 			// contacts, then the head office outlet's), paged: notifications-api's bulk messages.
