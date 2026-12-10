@@ -280,6 +280,7 @@ func (h *AdminHandler) publishTenantLifecycleEvent(ctx context.Context, t *ent.T
 		"contact_phone":     t.ContactPhone,
 		"support":           tenantSupportPayload(t.Metadata),
 		"opening_hours":     tenantOpeningHoursPayload(t.Metadata),
+		"mailboxes":         tenantMailboxesPayload(t.Metadata),
 	})
 }
 
@@ -396,6 +397,12 @@ func (h *AdminHandler) CreateTenant(w http.ResponseWriter, r *http.Request) {
 	if v, ok := metadata[MetadataKeyOpeningHours]; ok {
 		if err := applyTenantOpeningHoursMetadata(metadata, v); err != nil {
 			writeError(w, http.StatusBadRequest, "invalid_opening_hours", err.Error(), nil)
+			return
+		}
+	}
+	if v, ok := metadata[MetadataKeyMailboxes]; ok {
+		if err := applyTenantMailboxesMetadata(metadata, v); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_mailboxes", err.Error(), nil)
 			return
 		}
 	}
@@ -559,6 +566,12 @@ func (h *AdminHandler) CreateTenantPublic(w http.ResponseWriter, r *http.Request
 	if v, ok := metadata[MetadataKeyOpeningHours]; ok {
 		if err := applyTenantOpeningHoursMetadata(metadata, v); err != nil {
 			writeError(w, http.StatusBadRequest, "invalid_opening_hours", err.Error(), nil)
+			return
+		}
+	}
+	if v, ok := metadata[MetadataKeyMailboxes]; ok {
+		if err := applyTenantMailboxesMetadata(metadata, v); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_mailboxes", err.Error(), nil)
 			return
 		}
 	}
@@ -1078,6 +1091,13 @@ func (h *AdminHandler) UpdateTenant(w http.ResponseWriter, r *http.Request) {
 				if k == MetadataKeyOpeningHours {
 					if err := applyTenantOpeningHoursMetadata(metadata, v); err != nil {
 						writeError(w, http.StatusBadRequest, "invalid_opening_hours", err.Error(), nil)
+						return
+					}
+					continue
+				}
+				if k == MetadataKeyMailboxes {
+					if err := applyTenantMailboxesMetadata(metadata, v); err != nil {
+						writeError(w, http.StatusBadRequest, "invalid_mailboxes", err.Error(), nil)
 						return
 					}
 					continue
