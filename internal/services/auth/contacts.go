@@ -179,7 +179,28 @@ func (s *Service) setProvenPhone(ctx context.Context, userID uuid.UUID, phone st
 	}
 	if row != nil {
 		if !claimablePhone(row) {
-			return ErrPhoneAlreadyExists
+			// The number signs in to a phone-only account (a placeholder address and nothing
+			// else), and this person has just proven it: that account is theirs, so it is folded
+			// into this one instead of leaving the same person with two (11 December 2026).
+			other, gerr := s.entClient.User.Get(ctx, row.UserID)
+			if gerr != nil {
+				return ErrPhoneAlreadyExists
+			}
+			if ok, aerr := s.absorbable(ctx, other); aerr != nil || !ok {
+				return ErrPhoneAlreadyExists
+			}
+			if err := s.MergeUsers(ctx, userID, other.ID, "proven_phone"); err != nil {
+				return err
+			}
+			row, err = s.entClient.UserPhone.Query().Where(userphone.PhoneEQ(phone)).Only(ctx)
+			if err != nil {
+				return err
+			}
+			upd := row.Update().SetIsVerified(true).SetVerifiedAt(now)
+			if !hasPrimary {
+				upd = upd.SetIsPrimary(true)
+			}
+			return upd.Exec(ctx)
 		}
 		// user_id is immutable, so the unproven row goes and a new one is written below.
 		if err := s.entClient.UserPhone.DeleteOne(row).Exec(ctx); err != nil {

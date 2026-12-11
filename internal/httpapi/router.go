@@ -229,6 +229,13 @@ type AuthHandlers struct {
 	// S2SUserVerifiedPhone answers one user's verified phone, so a service can send that person a
 	// one-time code (marketflow-api's boost confirmation).
 	S2SUserVerifiedPhone http.HandlerFunc
+	// S2SRecordProvenPhone records a phone another service proved with its own code (Hadia), so
+	// signing in with that phone finds the same account.
+	S2SRecordProvenPhone http.HandlerFunc
+	// S2SUserMergedFrom lists the accounts folded into a user (Hadia moves their owner data).
+	S2SUserMergedFrom http.HandlerFunc
+	// AdminMergeUser folds one account into another (platform owners only).
+	AdminMergeUser http.HandlerFunc
 	// S2SMFAStatus/S2SMFAVerify let a service with its own separate login
 	// credential (mail-ui's Stalwart mailbox password) still gate on this
 	// user's auth-api TOTP MFA when the email happens to match.
@@ -680,6 +687,10 @@ func NewRouter(deps RouterDeps) http.Handler {
 							r.Post("/reset-password", deps.UserHandler.AdminResetPassword)
 							r.Post("/send-password-reset", deps.UserHandler.AdminSendPasswordResetEmail)
 							r.Post("/mfa-enforcement", deps.UserHandler.AdminSetMfaEnforcement)
+							// One person, two accounts: fold this one into into_user_id (platform owners).
+							if deps.AuthHandlers.AdminMergeUser != nil {
+								r.Post("/merge-into", deps.AuthHandlers.AdminMergeUser)
+							}
 							// System account flag (platform owners only, audited): never a tenant's staff.
 							r.Patch("/account-type", deps.UserHandler.AdminSetAccountType)
 							// A lost authenticator: platform owners only, audited, ends every session.
@@ -905,6 +916,12 @@ func NewRouter(deps RouterDeps) http.Handler {
 			}
 			if deps.AuthHandlers.S2SUserVerifiedPhone != nil {
 				r.Get("/api/v1/s2s/users/{user_id}/phone", deps.AuthHandlers.S2SUserVerifiedPhone)
+			}
+			if deps.AuthHandlers.S2SRecordProvenPhone != nil {
+				r.Post("/api/v1/s2s/users/{user_id}/phones/proven", deps.AuthHandlers.S2SRecordProvenPhone)
+			}
+			if deps.AuthHandlers.S2SUserMergedFrom != nil {
+				r.Get("/api/v1/s2s/users/{user_id}/merged-from", deps.AuthHandlers.S2SUserMergedFrom)
 			}
 			// No clash with the /users/{user_id}/... routes above: those have one more segment.
 			if deps.AuthHandlers.S2SUserByPhone != nil {

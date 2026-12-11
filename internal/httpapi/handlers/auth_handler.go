@@ -73,6 +73,9 @@ type AuthService interface {
 	LoginWithPhoneOTP(ctx context.Context, target *auth.PhoneLoginTarget, clientID, ip, ua string) (*auth.AuthResult, error)
 	LookupVerifiedPhone(ctx context.Context, e164 string) (*auth.PhoneUser, error)
 	VerifiedPhoneOf(ctx context.Context, userID uuid.UUID) (string, error)
+	// One person, two accounts (account_merge.go).
+	MergeUsers(ctx context.Context, intoID, fromID uuid.UUID, reason string) error
+	MergedFrom(ctx context.Context, userID uuid.UUID) ([]string, error)
 	ListUserTenantMemberships(ctx context.Context, userID uuid.UUID) ([]*ent.TenantMembership, error)
 	IsPlatformOwner(ctx context.Context, userID uuid.UUID) bool
 	AcceptTerms(ctx context.Context, userID uuid.UUID) error
@@ -1380,6 +1383,10 @@ func (h *AuthHandler) handleError(w http.ResponseWriter, r *http.Request, err er
 	}
 
 	switch {
+	case errors.Is(err, auth.ErrPhoneOnMemberProfile):
+		// The caller has just proven the phone, so saying where it is listed tells them nothing new.
+		writeError(w, http.StatusConflict, "phone_on_existing_account",
+			"This number is listed on an account here that signs in with email or Google. If it is yours, sign in that way, then add the number under Security to sign in with it next time. If it is not yours, contact support.", nil)
 	case errors.Is(err, auth.ErrInvalidCredentials):
 		writeError(w, http.StatusUnauthorized, "invalid_credentials", "invalid email or password", nil)
 	case errors.Is(err, auth.ErrAccountDisabled):

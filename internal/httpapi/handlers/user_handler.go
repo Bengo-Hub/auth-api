@@ -556,6 +556,15 @@ func (h *UserHandler) AdminPurgeUser(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "server_error", "failed to purge user", nil)
 		return
 	}
+	// The trail is written in the same transaction: no account disappears without a row naming who
+	// removed it (a phone-only Hadia owner's account was once purged with no record, which left her
+	// registry on an account nobody could sign in to).
+	if err := purgeAuditRow(ctx, tx, r, u, tenantIDs); err != nil {
+		_ = tx.Rollback()
+		h.logger.Error("purge user: audit row failed", zap.String("user_id", userID.String()), zap.Error(err))
+		writeError(w, http.StatusInternalServerError, "server_error", "failed to purge user", nil)
+		return
+	}
 
 	if err := tx.Commit(); err != nil {
 		h.logger.Error("purge user: commit failed", zap.String("user_id", userID.String()), zap.Error(err))

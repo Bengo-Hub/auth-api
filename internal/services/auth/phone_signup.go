@@ -143,6 +143,17 @@ func (s *Service) completePhoneSignup(ctx context.Context, target *PhoneLoginTar
 		return ErrInvalidCredentials
 	}
 	if target.User == nil {
+		// A member who signed up by email or Google and typed this number into their profile is
+		// the same person: a second account would hide everything they made (an owner's
+		// registries, 11 December 2026). Their profile phone was never proven, so the code does
+		// not sign them in to that account either; they are sent to their usual sign-in.
+		if held, err := s.memberListsPhone(ctx, target.Tenant.ID, target.Phone); err != nil {
+			return err
+		} else if held {
+			s.logger.Info("phone self-signup refused: a member lists this number in their profile",
+				zap.String("tenant", target.Tenant.Slug), zap.String("phone", maskPhone(target.Phone)))
+			return ErrPhoneOnMemberProfile
+		}
 		u, err := s.createPhoneOnlyUser(ctx, target.Tenant, target.Phone, target.ClaimPhoneID)
 		if err != nil {
 			return err
