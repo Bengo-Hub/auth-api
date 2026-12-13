@@ -18,6 +18,7 @@ import (
 	"github.com/bengobox/auth-api/internal/ent/tenantmembership"
 	"github.com/bengobox/auth-api/internal/ent/user"
 	"github.com/bengobox/auth-api/internal/ent/useremail"
+	"github.com/bengobox/auth-api/internal/services/auth"
 )
 
 // reachAddress is one way to reach a tenant or a person, in the order to try it.
@@ -74,15 +75,18 @@ func firstNameOf(profile map[string]any) (first, full string) {
 }
 
 // verifiedContacts lists a user's verified email addresses and phones, primary first. The login
-// email counts when the account's email is verified.
+// email counts when the account's email is verified. An address we minted ourselves (a phone or
+// social sign-up's p2547...@placeholder.local) is never a mailbox, whatever its verified flag
+// says: a phone sign-up is marked verified by its OTP, so the placeholder used to be listed first
+// and the person's real address or phone never got the message (Jamhuri broadcast, 12 Dec 2026).
 func verifiedContacts(u *ent.User) (emails, phones []string) {
-	if u.EmailVerified && strings.TrimSpace(u.Email) != "" {
+	if u.EmailVerified && strings.TrimSpace(u.Email) != "" && !auth.IsPlaceholderEmail(u.Email) {
 		emails = append(emails, u.Email)
 	}
 	es := append([]*ent.UserEmail(nil), u.Edges.Emails...)
 	sort.SliceStable(es, func(i, j int) bool { return es[i].IsPrimary && !es[j].IsPrimary })
 	for _, e := range es {
-		if e.IsVerified {
+		if e.IsVerified && !auth.IsPlaceholderEmail(e.Email) {
 			emails = append(emails, e.Email)
 		}
 	}
@@ -140,7 +144,7 @@ func pickBroadcastContacts(admins []reachPerson, t *ent.Tenant, hq *ent.Outlet, 
 	addEmail := func(v, source string, verified bool, first string) {
 		v = strings.TrimSpace(v)
 		k := strings.ToLower(v)
-		if v == "" || seenEmail[k] {
+		if v == "" || seenEmail[k] || auth.IsPlaceholderEmail(v) {
 			return
 		}
 		seenEmail[k] = true

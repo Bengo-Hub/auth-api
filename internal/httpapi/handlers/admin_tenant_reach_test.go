@@ -75,3 +75,19 @@ func TestFirstNameOf(t *testing.T) {
 		t.Errorf("empty profile: %q %q", f, full)
 	}
 }
+
+// A phone sign-up's minted login email is marked verified by its OTP but is never a mailbox: it
+// must not be listed, so the person's real verified address comes first.
+func TestVerifiedContactsSkipsPlaceholderEmails(t *testing.T) {
+	u := &ent.User{Email: "p254700000001@placeholder.local", EmailVerified: true}
+	u.Edges.Emails = []*ent.UserEmail{{Email: "real@gmail.com", IsVerified: true}}
+	emails, _ := verifiedContacts(u)
+	if len(emails) != 1 || emails[0] != "real@gmail.com" {
+		t.Fatalf("emails = %v, want [real@gmail.com]", emails)
+	}
+	tn := &ent.Tenant{ContactEmail: strp("p254700000001@placeholder.local")}
+	got, _ := pickBroadcastContacts(nil, tn, nil, map[string]bool{"p254700000001@placeholder.local": true})
+	if len(got) != 0 {
+		t.Errorf("placeholder tenant contact listed: %v", got)
+	}
+}
