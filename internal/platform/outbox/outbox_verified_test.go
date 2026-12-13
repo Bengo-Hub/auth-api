@@ -121,3 +121,29 @@ func TestEmailVerifiedChangeIsAlwaysAnnounced(t *testing.T) {
 		t.Errorf("after un-verifying in a transaction: %v", evs)
 	}
 }
+
+// Registered on the whole client, the hook must let every other entity's update through: on
+// 13 Dec 2026 a whole-client registration made each session revoke and OAuth code exchange fail
+// with "unexpected mutation type ... expect *ent.UserMutation". Needs no database.
+func TestEmailVerifiedHookPassesOtherEntities(t *testing.T) {
+	client := ent.NewClient()
+	reached := 0
+	next := ent.MutateFunc(func(context.Context, ent.Mutation) (ent.Value, error) {
+		reached++
+		return nil, nil
+	})
+	mutator := EmailVerifiedHook()(next)
+	for _, m := range []ent.Mutation{
+		client.Session.Update().Mutation(),
+		client.Session.UpdateOneID(uuid.New()).Mutation(),
+		client.AuthorizationCode.Update().Mutation(),
+		client.AuthorizationCode.UpdateOneID(uuid.New()).Mutation(),
+	} {
+		if _, err := mutator.Mutate(context.Background(), m); err != nil {
+			t.Fatalf("%s %s: %v", m.Type(), m.Op(), err)
+		}
+	}
+	if reached != 4 {
+		t.Errorf("next reached %d times, want 4", reached)
+	}
+}

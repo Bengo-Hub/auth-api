@@ -60,10 +60,14 @@ func UserSnapshot(u *ent.User) map[string]any {
 }
 
 // EmailVerifiedHook queues auth.user.updated whenever a save changes an account's email_verified,
-// whichever code made the save. Register it once on the client (client.Use); transactions opened
-// from that client run it too, and the event commits or rolls back with the change.
+// whichever code made the save. Register it on the User client (client.User.Use); transactions
+// opened from that client run it too, and the event commits or rolls back with the change.
+// Other entities' saves pass straight through, so a registration on the whole client (client.Use)
+// cannot break them: on 13 Dec 2026 it did, and every session revoke and OAuth code exchange
+// failed with "unexpected mutation type".
 func EmailVerifiedHook() ent.Hook {
-	return hook.On(func(next ent.Mutator) ent.Mutator {
+	isUser := func(_ context.Context, m ent.Mutation) bool { return m.Type() == ent.TypeUser }
+	return hook.On(hook.If(func(next ent.Mutator) ent.Mutator {
 		return hook.UserFunc(func(ctx context.Context, m *ent.UserMutation) (ent.Value, error) {
 			want, set := m.EmailVerified()
 			if !set {
@@ -103,5 +107,5 @@ func EmailVerifiedHook() ent.Hook {
 			}
 			return v, nil
 		})
-	}, ent.OpUpdate|ent.OpUpdateOne)
+	}, isUser), ent.OpUpdate|ent.OpUpdateOne)
 }
