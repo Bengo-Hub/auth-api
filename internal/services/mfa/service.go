@@ -248,10 +248,13 @@ func (s *Service) ConsumeBackupCode(ctx context.Context, userID uuid.UUID, code 
 	if err != nil {
 		return false, nil
 	}
-	if err := s.entClient.MFABackupCode.UpdateOneID(rec.ID).
+	// Conditional update: of two requests racing with the same code, only one marks it used.
+	n, err := s.entClient.MFABackupCode.Update().
+		Where(mfabackupcode.ID(rec.ID), mfabackupcode.UsedAtIsNil()).
 		SetUsedAt(time.Now()).
-		Exec(ctx); err != nil {
+		Save(ctx)
+	if err != nil {
 		return false, fmt.Errorf("mark used: %w", err)
 	}
-	return true, nil
+	return n == 1, nil
 }

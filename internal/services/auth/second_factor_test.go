@@ -15,6 +15,7 @@ import (
 	"github.com/bengobox/auth-api/internal/ent"
 	"github.com/bengobox/auth-api/internal/ent/outboxevent"
 	"github.com/bengobox/auth-api/internal/ent/userphone"
+	"github.com/bengobox/auth-api/internal/services/mfa"
 )
 
 // setSecurityProfile writes recovery contacts and the default method straight into the profile,
@@ -147,6 +148,58 @@ func TestPasswordSignInSecondStepByAuthenticator(t *testing.T) {
 	}
 	if res, err := w.login(u, w.plain, code); err != nil || res.AccessToken == "" {
 		t.Fatalf("resubmit with totp_code: %v", err)
+	}
+}
+
+// A lost authenticator is not a lockout: an unused backup code completes the second step once,
+// and is offered only while the authenticator is on and unused codes remain.
+func TestPasswordSignInSecondStepByBackupCode(t *testing.T) {
+	w := newMFATestWorld(t)
+	ctx := context.Background()
+	u, _ := w.member(t, w.plain, []string{"member"}, true)
+	store := mfa.New(w.client, "test")
+	w.s.SetBackupCodes(store)
+
+	_, err := w.login(u, w.plain, "")
+	var owed *MFARequiredError
+	if !errors.As(err, &owed) {
+		t.Fatalf("want a challenge: %v", err)
+	}
+	if ch, _ := w.s.SecondFactorChallengeInfo(ctx, owed.Challenge); methodNames(ch.Methods) != "totp" {
+		t.Fatalf("no codes yet, no backup method: %s", methodNames(ch.Methods))
+	}
+	codes, err := store.RegenerateBackupCodes(ctx, u.ID, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ch, _ := w.s.SecondFactorChallengeInfo(ctx, owed.Challenge)
+	if methodNames(ch.Methods) != "totp,backup_code" || ch.DefaultMethod != MFAMethodTOTP {
+		t.Fatalf("backup code offered last, never default: %s", methodNames(ch.Methods))
+	}
+	if _, err := w.s.CompleteSocialMFA(ctx, SocialMFAInput{Challenge: owed.Challenge, Method: MFAMethodBackupCode, Code: "not-a-code"}); !errors.Is(err, ErrMFACodeInvalid) {
+		t.Fatalf("wrong backup code: %v", err)
+	}
+	res, err := w.s.CompleteSocialMFA(ctx, SocialMFAInput{Challenge: owed.Challenge, Method: MFAMethodBackupCode, Code: " " + strings.ToUpper(codes[0]) + " "})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := w.claims(t, res); strings.Join(c.AMR, ",") != "pwd,otp,mfa" {
+		t.Fatalf("amr %v", c.AMR)
+	}
+	_, err = w.login(u, w.plain, "")
+	if !errors.As(err, &owed) {
+		t.Fatalf("want a second challenge: %v", err)
+	}
+	if _, err := w.s.CompleteSocialMFA(ctx, SocialMFAInput{Challenge: owed.Challenge, Method: MFAMethodBackupCode, Code: codes[0]}); !errors.Is(err, ErrMFACodeInvalid) {
+		t.Fatalf("a used code must not work twice: %v", err)
+	}
+
+	// After an admin reset the authenticator and its codes are gone: no backup method, no session.
+	if _, err := w.s.ResetUserMFA(ctx, u.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.s.CompleteSocialMFA(ctx, SocialMFAInput{Challenge: owed.Challenge, Method: MFAMethodBackupCode, Code: codes[1]}); !errors.Is(err, ErrMFACodeInvalid) {
+		t.Fatalf("backup code after reset: %v", err)
 	}
 }
 

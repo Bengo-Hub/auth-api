@@ -130,6 +130,8 @@ type Service struct {
 	// access decides each member's services (user_services claim); nil leaves the claim out.
 	access       *access.Resolver
 	integrations *integrations.Service
+	// backupCodes lets the second step accept backup codes; nil leaves them out.
+	backupCodes BackupCodeStore
 }
 
 // Dependencies aggregates constructor inputs.

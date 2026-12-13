@@ -814,8 +814,10 @@ func (h *AuthHandler) verifySecondFactor(w http.ResponseWriter, r *http.Request,
 			return
 		}
 		in.CodeChecked = true
+	case auth.MFAMethodBackupCode:
+		// Checked and used up by the service; the challenge attempt limit above bounds guessing.
 	default:
-		writeError(w, http.StatusBadRequest, "invalid_method", "method must be totp, email or phone", nil)
+		writeError(w, http.StatusBadRequest, "invalid_method", "method must be totp, email, phone or backup_code", nil)
 		return
 	}
 

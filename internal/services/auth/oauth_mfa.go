@@ -134,6 +134,18 @@ func (s *Service) CompleteSocialMFA(ctx context.Context, in SocialMFAInput) (*Au
 		if _, ok := findMethod(methods, method); !ok || !in.CodeChecked {
 			return nil, ErrMFACodeInvalid
 		}
+	case MFAMethodBackupCode:
+		// Only while the authenticator is on: a reset removes the codes along with it.
+		on, onErr := s.IsMFAEnabled(ctx, userEntity.ID)
+		if onErr != nil || !on || s.backupCodes == nil {
+			return nil, ErrMFACodeInvalid
+		}
+		used, useErr := s.backupCodes.ConsumeBackupCode(ctx, userEntity.ID, strings.ToLower(strings.TrimSpace(in.Code)))
+		if useErr != nil || !used {
+			s.auditSecurityEvent(ctx, userEntity, tenantEntity, "auth.oauth.mfa.failed", map[string]any{"reason": "bad_backup_code"}, in.IPAddress, in.UserAgent)
+			return nil, ErrMFACodeInvalid
+		}
+		s.auditSecurityEvent(ctx, userEntity, tenantEntity, "auth.mfa.backup_code.used", nil, in.IPAddress, in.UserAgent)
 	default:
 		return nil, ErrMFACodeInvalid
 	}

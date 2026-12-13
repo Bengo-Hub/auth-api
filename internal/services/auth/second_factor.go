@@ -40,7 +40,32 @@ const (
 	MFAMethodTOTP  = "totp"
 	MFAMethodEmail = "email"
 	MFAMethodPhone = "phone"
+	// MFAMethodBackupCode is a one-time backup code from the authenticator setup. It is only an
+	// alternative on the second step, never a default, and only while unused codes remain.
+	MFAMethodBackupCode = "backup_code"
 )
+
+// BackupCodeStore is the part of the MFA service the second step needs for backup codes.
+type BackupCodeStore interface {
+	HasUnusedBackupCodes(ctx context.Context, userID uuid.UUID) (bool, error)
+	ConsumeBackupCode(ctx context.Context, userID uuid.UUID, code string) (bool, error)
+}
+
+// SetBackupCodes lets the second step accept backup codes. Without it they are not offered.
+func (s *Service) SetBackupCodes(b BackupCodeStore) { s.backupCodes = b }
+
+// challengeMethods are the methods a pending second step offers: the account's methods, then a
+// backup code when the authenticator is on and unused codes remain (so a lost phone is not a
+// lockout).
+func (s *Service) challengeMethods(ctx context.Context, u *ent.User) []SecondFactorMethod {
+	methods, totpOn, _ := s.secondFactorMethods(ctx, u)
+	if totpOn && s.backupCodes != nil {
+		if has, err := s.backupCodes.HasUnusedBackupCodes(ctx, u.ID); err == nil && has {
+			methods = append(methods, SecondFactorMethod{Method: MFAMethodBackupCode})
+		}
+	}
+	return methods
+}
 
 // Profile keys holding the security preferences.
 const (
@@ -237,7 +262,7 @@ func (s *Service) SecondFactorChallengeInfo(ctx context.Context, challenge strin
 	if err != nil {
 		return nil, ErrOAuthStateInvalid
 	}
-	methods, _, _ := s.secondFactorMethods(ctx, u)
+	methods := s.challengeMethods(ctx, u)
 	out := &SecondFactorChallenge{User: u, Tenant: t, Nonce: payload.Nonce, TTL: socialMFAChallengeTTL, Methods: methods}
 	if len(methods) > 0 {
 		out.DefaultMethod = methods[0].Method

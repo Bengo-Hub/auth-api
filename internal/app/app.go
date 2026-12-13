@@ -186,6 +186,7 @@ func New(ctx context.Context, cfg *config.Config, logger *zap.Logger) (*App, err
 	oidcHandler := handlers.NewOIDCHandlerWithRolesPermissions(cfg, oidcService, authMiddleware, tokenSvc, authService, logger)
 	oidcHandler.SetAppStore(entClient) // enables grant_type=client_credentials for developer Apps
 	mfaService := mfa.New(entClient, cfg.Token.Issuer)
+	authService.SetBackupCodes(mfaService)
 	mfaHandler := handlers.NewMFAHandler(mfaService, logger)
 
 	webAuthnService, webAuthnErr := webauthnSvc.New(webauthnSvc.Config{
