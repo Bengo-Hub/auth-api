@@ -687,6 +687,7 @@ func NewRouter(deps RouterDeps) http.Handler {
 							r.Post("/reset-password", deps.UserHandler.AdminResetPassword)
 							r.Post("/send-password-reset", deps.UserHandler.AdminSendPasswordResetEmail)
 							r.Post("/mfa-enforcement", deps.UserHandler.AdminSetMfaEnforcement)
+							r.Post("/mark-email-verified", deps.UserHandler.AdminMarkEmailVerified)
 							// One person, two accounts: fold this one into into_user_id (platform owners).
 							if deps.AuthHandlers.AdminMergeUser != nil {
 								r.Post("/merge-into", deps.AuthHandlers.AdminMergeUser)
