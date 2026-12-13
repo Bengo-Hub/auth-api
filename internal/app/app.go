@@ -171,6 +171,9 @@ func New(ctx context.Context, cfg *config.Config, logger *zap.Logger) (*App, err
 	accessResolver := access.New(entClient, MemberPlanLookup(subClient))
 	outbox.SetUserServices(accessResolver.MemberServices)
 	authService.SetAccessResolver(accessResolver)
+	// Every change of an account's email_verified is announced (auth.user.updated), whichever
+	// code path saved it, so no service's copy of the account drifts from auth.
+	entClient.Use(outbox.EmailVerifiedHook())
 
 	usecaseSvc := usecase.NewService()
 	// Session payloads link tenant logos by URL on this public origin instead of inlining them.

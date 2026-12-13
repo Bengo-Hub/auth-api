@@ -676,6 +676,7 @@ func NewRouter(deps RouterDeps) http.Handler {
 					r.Route("/users", func(r chi.Router) {
 						r.Get("/", deps.UserHandler.AdminListUsers)
 						r.Post("/", deps.UserHandler.AdminCreateUser)
+						r.Post("/resync-email-verified", deps.UserHandler.AdminResyncEmailVerified)
 						r.Route("/{user_id}", func(r chi.Router) {
 							r.Get("/", deps.UserHandler.AdminGetUser)
 							r.Patch("/", deps.UserHandler.AdminUpdateUser)

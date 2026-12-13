@@ -16,6 +16,7 @@ import (
 	"github.com/bengobox/auth-api/internal/ent/enttest"
 	"github.com/bengobox/auth-api/internal/ent/outboxevent"
 	authmiddleware "github.com/bengobox/auth-api/internal/httpapi/middleware"
+	"github.com/bengobox/auth-api/internal/platform/outbox"
 	"github.com/bengobox/auth-api/internal/token"
 )
 
@@ -40,6 +41,7 @@ func TestAdminMarkEmailVerified(t *testing.T) {
 	client := enttest.Open(t, "postgres", dsn)
 	t.Cleanup(func() { _ = client.Close() })
 	ctx := context.Background()
+	client.Use(outbox.EmailVerifiedHook()) // as the app registers it
 	h := &UserHandler{ent: client, logger: zap.NewNop()}
 
 	fbo := client.User.Create().SetEmail("jacinta@fbo.test").SaveX(ctx)
@@ -79,5 +81,60 @@ func TestAdminMarkEmailVerified(t *testing.T) {
 	}
 	if n := client.OutboxEvent.Query().Where(outboxevent.AggregateID(fbo.ID)).CountX(ctx); n != 1 {
 		t.Errorf("outbox events = %d, want 1", n)
+	}
+}
+
+// The resync re-announces every verified account with a full snapshot (so nothing is blanked
+// downstream), skips unverified ones, and is platform-owner only.
+func TestAdminResyncEmailVerified(t *testing.T) {
+	base := resellerTestPostgresDSN()
+	setup, err := sql.Open("postgres", base)
+	if err != nil || setup.Ping() != nil {
+		t.Skip("local postgres unavailable")
+	}
+	schema := "ent_test_resync_verified_" + strings.ReplaceAll(uuid.NewString()[:8], "-", "")
+	if _, err := setup.Exec("CREATE SCHEMA " + schema); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = setup.Exec("DROP SCHEMA " + schema + " CASCADE"); _ = setup.Close() })
+	dsn := base + "&search_path=" + schema
+	if !strings.Contains(base, "?") {
+		dsn = base + "?search_path=" + schema
+	}
+	client := enttest.Open(t, "postgres", dsn)
+	t.Cleanup(func() { _ = client.Close() })
+	ctx := context.Background()
+	h := &UserHandler{ent: client, logger: zap.NewNop()}
+
+	a := client.User.Create().SetEmail("a@resync.test").SetEmailVerified(true).SetProfile(map[string]any{"name": "A", "phone": "+254700000001"}).SaveX(ctx)
+	b := client.User.Create().SetEmail("b@resync.test").SetEmailVerified(true).SaveX(ctx)
+	c := client.User.Create().SetEmail("c@resync.test").SaveX(ctx)
+
+	call := func(claims *token.Claims) int {
+		r := chi.NewRouter()
+		r.Post("/users/resync-email-verified", h.AdminResyncEmailVerified)
+		req := httptest.NewRequest(http.MethodPost, "/users/resync-email-verified", nil)
+		req = req.WithContext(authmiddleware.ContextWithClaims(req.Context(), claims))
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	if got := call(&token.Claims{TenantID: uuid.NewString(), Roles: []string{"admin"}}); got != http.StatusForbidden {
+		t.Errorf("tenant admin: got %d, want 403", got)
+	}
+	if got := call(&token.Claims{IsPlatformOwner: true}); got != http.StatusOK {
+		t.Fatalf("owner: got %d", got)
+	}
+	count := func(id uuid.UUID) int {
+		return client.OutboxEvent.Query().Where(outboxevent.AggregateID(id), outboxevent.EventType("updated")).CountX(ctx)
+	}
+	if count(a.ID) != 1 || count(b.ID) != 1 || count(c.ID) != 0 {
+		t.Errorf("events a=%d b=%d c=%d, want 1 1 0", count(a.ID), count(b.ID), count(c.ID))
+	}
+	ev := client.OutboxEvent.Query().Where(outboxevent.AggregateID(a.ID)).OnlyX(ctx)
+	for _, want := range []string{`"phone":"+254700000001"`, `"email_verified":true`, `"full_name":"A"`} {
+		if !strings.Contains(string(ev.Payload), want) {
+			t.Errorf("payload lacks %s", want)
+		}
 	}
 }

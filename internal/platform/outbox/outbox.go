@@ -65,6 +65,7 @@ func Write(ctx context.Context, client *ent.Client, tenantID uuid.UUID, aggregat
 		return fmt.Errorf("outbox: nil ent client")
 	}
 	data = withUserServices(ctx, tenantID, aggregateType, aggregateID, eventType, data)
+	data = withEmailVerified(ctx, client, aggregateType, aggregateID, eventType, data)
 	event := sharedevents.NewEvent(eventType, aggregateType, aggregateID, tenantID, data)
 	if tenantSlug != "" {
 		event.WithTenantSlug(tenantSlug)

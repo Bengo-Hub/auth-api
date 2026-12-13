@@ -10,6 +10,8 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/bengobox/auth-api/internal/ent"
+	"github.com/bengobox/auth-api/internal/ent/user"
+	"github.com/bengobox/auth-api/internal/platform/outbox"
 	"github.com/bengobox/auth-api/internal/services/auth"
 )
 
@@ -21,7 +23,7 @@ const ActionEmailVerifiedByAdmin = "auth.user.email_verified_by_admin"
 // with the holder by hand, for accounts from before email verification that never signed in again
 // to verify (the FBO admins Jacinta and Herine missed the 12 Dec 2026 greeting this way). A minted
 // placeholder address is refused: it is not a mailbox. The change is audited with the reason and
-// published as auth.user.updated so every service's copy of the account agrees.
+// announced as auth.user.updated (outbox.EmailVerifiedHook) so every service's copy agrees.
 // POST /api/v1/admin/users/{user_id}/mark-email-verified  {"reason": "..."}
 func (h *UserHandler) AdminMarkEmailVerified(w http.ResponseWriter, r *http.Request) {
 	if !h.requirePlatformAdmin(r) {
@@ -101,21 +103,50 @@ func (h *UserHandler) AdminMarkEmailVerified(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	tenantID := uuid.Nil
-	if updated.PrimaryTenantID != "" {
-		tenantID, _ = uuid.Parse(updated.PrimaryTenantID)
-	}
-	fullName := ""
-	if updated.Profile != nil {
-		fullName, _ = updated.Profile["name"].(string)
-	}
-	writeOutboxEvent(ctx, h.ent, h.logger, tenantID, "auth.user", updated.ID, "updated", map[string]any{
-		"user_id":        updated.ID.String(),
-		"email":          updated.Email,
-		"full_name":      fullName,
-		"tenant_id":      updated.PrimaryTenantID,
-		"email_verified": true,
-	})
+	// auth.user.updated is queued by outbox.EmailVerifiedHook, in the same transaction.
 	h.logger.Info("email verified by platform admin", zap.String("user_id", userID.String()))
 	writeJSON(w, http.StatusOK, map[string]any{"id": updated.ID, "email_verified": true, "changed": true})
+}
+
+// AdminResyncEmailVerified re-announces every verified account (auth.user.updated with a full
+// snapshot), so services whose copy missed an earlier change catch up. Before 13 Dec 2026 some
+// verification changes reached no event (see outbox.EmailVerifiedHook); this repairs what drifted
+// then. Safe to run again: consumers apply the same values.
+// POST /api/v1/admin/users/resync-email-verified
+func (h *UserHandler) AdminResyncEmailVerified(w http.ResponseWriter, r *http.Request) {
+	if !h.requirePlatformAdmin(r) {
+		writeError(w, http.StatusForbidden, "forbidden", "platform admin required", nil)
+		return
+	}
+	ctx := r.Context()
+	const page = 200
+	sent := 0
+	var after uuid.UUID
+	for {
+		q := h.ent.User.Query().Where(user.EmailVerified(true)).Order(ent.Asc(user.FieldID)).Limit(page)
+		if after != uuid.Nil {
+			q = q.Where(user.IDGT(after))
+		}
+		list, err := q.All(ctx)
+		if err != nil {
+			h.logger.Error("resync email verified", zap.Error(err))
+			writeError(w, http.StatusInternalServerError, "server_error", "failed to load users", map[string]any{"sent": sent})
+			return
+		}
+		for _, u := range list {
+			tenantID, _ := uuid.Parse(u.PrimaryTenantID)
+			if err := outbox.Write(ctx, h.ent, tenantID, "auth.user", u.ID, "updated", "", outbox.UserSnapshot(u)); err != nil {
+				h.logger.Error("resync email verified: write", zap.String("user_id", u.ID.String()), zap.Error(err))
+				writeError(w, http.StatusInternalServerError, "server_error", "failed to queue events", map[string]any{"sent": sent})
+				return
+			}
+			sent++
+		}
+		if len(list) < page {
+			break
+		}
+		after = list[len(list)-1].ID
+	}
+	h.logger.Info("email verification resynced", zap.Int("users", sent))
+	writeJSON(w, http.StatusOK, map[string]any{"sent": sent})
 }
