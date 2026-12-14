@@ -24,6 +24,7 @@ import (
 
 	"github.com/bengobox/auth-api/internal/ent"
 	"github.com/bengobox/auth-api/internal/ent/tenantmembership"
+	"github.com/bengobox/auth-api/internal/ent/user"
 	authmiddleware "github.com/bengobox/auth-api/internal/httpapi/middleware"
 	"github.com/bengobox/auth-api/internal/platform/outbox"
 )
@@ -323,6 +324,11 @@ func (h *UserHandler) PutMySignature(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	h.putSignature(w, r, userID)
+}
+
+// putSignature reads, checks and saves a signature upload for userID and answers its metadata.
+func (h *UserHandler) putSignature(w http.ResponseWriter, r *http.Request, userID uuid.UUID) {
 	if !h.signatures.Enabled() {
 		writeError(w, http.StatusServiceUnavailable, "storage_unavailable", "file storage is not configured", nil)
 		return
@@ -440,6 +446,11 @@ func (h *UserHandler) DeleteMySignature(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
+	h.deleteSignature(w, r, userID)
+}
+
+// deleteSignature removes userID's saved signature (reference and event, then the image).
+func (h *UserHandler) deleteSignature(w http.ResponseWriter, r *http.Request, userID uuid.UUID) {
 	previous, hadPrevious, err := h.setSignatureRef(r.Context(), userID, nil)
 	if err != nil {
 		h.logger.Error("delete signature", zap.Error(err), zap.String("user_id", userID.String()))
@@ -455,6 +466,44 @@ func (h *UserHandler) DeleteMySignature(w http.ResponseWriter, r *http.Request) 
 		h.invalidateMeCache(r.Context(), userID)
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// s2sSignatureUser parses user_id and checks the user exists (404 otherwise).
+func (h *UserHandler) s2sSignatureUser(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
+	userID, err := uuid.Parse(chi.URLParam(r, "user_id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_user_id", "user_id must be a UUID", nil)
+		return uuid.Nil, false
+	}
+	exists, err := h.ent.User.Query().Where(user.ID(userID)).Exist(r.Context())
+	if err != nil {
+		h.logger.Error("s2s signature user lookup", zap.Error(err))
+		writeError(w, http.StatusInternalServerError, "lookup_failed", "user lookup failed", nil)
+		return uuid.Nil, false
+	}
+	if !exists {
+		writeError(w, http.StatusNotFound, "not_found", "user not found", nil)
+		return uuid.Nil, false
+	}
+	return userID, true
+}
+
+// S2SPutUserSignature saves a user's signature on their behalf, for a service whose own sign-in
+// holds no auth-api token at the moment the user signs (TruLoad after the SSO exchange). The body is
+// the same as PUT /me/signature. Internal service key only.
+// PUT /api/v1/s2s/users/{user_id}/signature
+func (h *UserHandler) S2SPutUserSignature(w http.ResponseWriter, r *http.Request) {
+	if userID, ok := h.s2sSignatureUser(w, r); ok {
+		h.putSignature(w, r, userID)
+	}
+}
+
+// S2SDeleteUserSignature removes a user's saved signature on their behalf. Internal service key only.
+// DELETE /api/v1/s2s/users/{user_id}/signature
+func (h *UserHandler) S2SDeleteUserSignature(w http.ResponseWriter, r *http.Request) {
+	if userID, ok := h.s2sSignatureUser(w, r); ok {
+		h.deleteSignature(w, r, userID)
+	}
 }
 
 // S2SUserSignature answers a user's saved signature for a service rendering a document: whether

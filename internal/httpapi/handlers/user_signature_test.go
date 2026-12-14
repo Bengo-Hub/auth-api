@@ -323,3 +323,38 @@ func TestPutSignatureRejectsNonPNG(t *testing.T) {
 		t.Error("nothing may be stored or published for a refused upload")
 	}
 }
+
+// A service saves and removes a user's signature on their behalf; an unknown user is 404.
+func TestS2SPutAndDeleteUserSignature(t *testing.T) {
+	h, client, objects := signatureTestHandler(t)
+	ctx := context.Background()
+	u := client.User.Create().SetEmail("s2sput-" + uuid.NewString()[:8] + "@example.com").SaveX(ctx)
+	call := func(method, userID string, body []byte, fn http.HandlerFunc) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, "/api/v1/s2s/users/"+userID+"/signature", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		rctx := chi.NewRouteContext()
+		rctx.URLParams.Add("user_id", userID)
+		req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+		rec := httptest.NewRecorder()
+		fn(rec, req)
+		return rec
+	}
+	png := signaturePNG(t, true, color.NRGBA{0, 0, 0, 255})
+	body, _ := json.Marshal(map[string]string{"signature_data_url": "data:image/png;base64," + base64.StdEncoding.EncodeToString(png)})
+
+	if rec := call(http.MethodPut, uuid.NewString(), body, h.S2SPutUserSignature); rec.Code != http.StatusNotFound {
+		t.Fatalf("unknown user: want 404, got %d", rec.Code)
+	}
+	if rec := call(http.MethodPut, u.ID.String(), body, h.S2SPutUserSignature); rec.Code != http.StatusOK {
+		t.Fatalf("s2s put: %d %s", rec.Code, rec.Body.String())
+	}
+	if _, ok := signatureOf(client.User.GetX(ctx, u.ID)); !ok || len(storedKeys(objects, u.ID)) != 1 {
+		t.Fatal("s2s put must store the image and the profile reference")
+	}
+	if rec := call(http.MethodDelete, u.ID.String(), nil, h.S2SDeleteUserSignature); rec.Code != http.StatusNoContent {
+		t.Fatalf("s2s delete: %d", rec.Code)
+	}
+	if _, ok := signatureOf(client.User.GetX(ctx, u.ID)); ok || len(storedKeys(objects, u.ID)) != 0 {
+		t.Error("s2s delete must remove the image and the profile reference")
+	}
+}

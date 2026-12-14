@@ -407,6 +407,8 @@ func New(ctx context.Context, cfg *config.Config, logger *zap.Logger) (*App, err
 			S2SRecordProvenPhone:               authHandler.S2SRecordProvenPhone,
 			S2SUserMergedFrom:                  authHandler.S2SUserMergedFrom,
 			S2SUserSignature:                   userHandler.S2SUserSignature,
+			S2SPutUserSignature:                userHandler.S2SPutUserSignature,
+			S2SDeleteUserSignature:             userHandler.S2SDeleteUserSignature,
 			AdminMergeUser:                     authHandler.AdminMergeUser,
 			ListMyEmails:                       authHandler.ListMyEmails,
 			ListMyIdentities:                   authHandler.ListMyIdentities,

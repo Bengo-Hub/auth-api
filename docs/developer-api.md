@@ -281,6 +281,8 @@ X-API-Key: <internal service key or a registered app key>
 
 `tenant_id` is optional; when given, a user who is not a member of that tenant answers 404, so a service can keep to the tenant it renders for. A user without a signature answers `{"exists": false, "url": ""}`. Go services use the shared `auth-client` helper, which caches the image by version, retries a few times with backoff and never blocks a document: no signature means a blank signature line.
 
+A service whose sign-in holds no auth-api token when the user signs (TruLoad after the SSO exchange) saves or removes the signature on the user's behalf with the same key: `PUT /api/v1/s2s/users/{user_id}/signature` takes the same body as `PUT /me/signature`, and `DELETE` removes it. Both publish `auth.user.signature_updated`.
+
 ## Authenticated Password Change
 
 For logged-in users who know their current password (no reset token needed):

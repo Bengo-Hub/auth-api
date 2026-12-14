@@ -237,6 +237,10 @@ type AuthHandlers struct {
 	// S2SUserSignature answers a user's saved signature (exists, version, signed link) for a
 	// service that prints it on a document.
 	S2SUserSignature http.HandlerFunc
+	// S2SPutUserSignature/S2SDeleteUserSignature save or remove it on the user's behalf for a service
+	// that holds no auth-api token when the user signs (TruLoad after the SSO exchange).
+	S2SPutUserSignature    http.HandlerFunc
+	S2SDeleteUserSignature http.HandlerFunc
 	// AdminMergeUser folds one account into another (platform owners only).
 	AdminMergeUser http.HandlerFunc
 	// S2SMFAStatus/S2SMFAVerify let a service with its own separate login
@@ -940,6 +944,12 @@ func NewRouter(deps RouterDeps) http.Handler {
 			// ?tenant_id= keeps the lookup to members of that tenant.
 			if deps.AuthHandlers.S2SUserSignature != nil {
 				r.Get("/api/v1/s2s/users/{user_id}/signature", deps.AuthHandlers.S2SUserSignature)
+			}
+			if deps.AuthHandlers.S2SPutUserSignature != nil {
+				r.Put("/api/v1/s2s/users/{user_id}/signature", deps.AuthHandlers.S2SPutUserSignature)
+			}
+			if deps.AuthHandlers.S2SDeleteUserSignature != nil {
+				r.Delete("/api/v1/s2s/users/{user_id}/signature", deps.AuthHandlers.S2SDeleteUserSignature)
 			}
 			// No clash with the /users/{user_id}/... routes above: those have one more segment.
 			if deps.AuthHandlers.S2SUserByPhone != nil {
