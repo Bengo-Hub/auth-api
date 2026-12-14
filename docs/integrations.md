@@ -872,6 +872,23 @@ admin may now call. Provisioning only adds, so it is safe to repeat.
 }
 ```
 
+**auth.user.signature_updated** (2026-12-14)
+
+I publish this whenever a person saves, replaces or deletes their saved signature. A service that caches signature images (the shared `auth-client` helper does) drops that user's copy and fetches again from `GET /api/v1/s2s/users/{user_id}/signature` the next time it renders a document. `version` is empty after a delete.
+```json
+{
+  "event_id": "uuid",
+  "event_type": "signature_updated",
+  "aggregate_type": "auth.user",
+  "tenant_id": "primary-tenant-uuid",
+  "data": {
+    "user_id": "user-uuid",
+    "tenant_id": "primary-tenant-uuid",
+    "version": "0b6f3c1e-..."
+  }
+}
+```
+
 #### Tenant Events
 
 **auth.tenant.created** / **auth.tenant.updated**

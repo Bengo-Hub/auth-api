@@ -256,6 +256,31 @@ Authorization: Bearer <access_token>
 }
 ```
 
+### Saved signature (2026-12-14)
+
+Every person has one saved signature, and I keep it here in auth-api so the same signature follows them into every Codevertex service (approvals, receipts, invoices and any other document that names them). The image lives only in private object storage under `auth/users/<user_id>/signatures/`. The user's `profile.signature` holds the reference (`ref`, `sha256`, `version`, `updated_at`), and no service keeps its own copy in a database.
+
+| Endpoint | Body | Answer |
+| --- | --- | --- |
+| `GET /api/v1/auth/me/signature` | | `{exists, version, updated_at}` |
+| `GET /api/v1/auth/me/signature/image` | | The PNG, `Cache-Control: private, max-age=300`, `ETag` is the version; `If-None-Match` with the current version answers 304 |
+| `PUT /api/v1/auth/me/signature` | multipart `signature_image`, or JSON `{"signature_data_url": "data:image/png;base64,..."}` | `{exists, version, updated_at}` |
+| `DELETE /api/v1/auth/me/signature` | | 204; the image and the profile entry are removed for good |
+
+The upload must be a PNG of at most 1 MB. I check the type from the bytes, run it through the shared upload rules (malware scan, re-encode, longest side 1200 px) and always store a PNG, because the PDF renderers in our services read PNG. Every save is stored under a new key, so the version changes and any cache keyed by version picks up the new image by itself; the previous image is deleted once the profile points at the new one.
+
+Each save and each delete publishes `auth.user.signature_updated` with `{user_id, tenant_id, version}` (the user's primary tenant, and an empty version after a delete). A service that caches signatures drops its copy for that user when this event arrives.
+
+For a service printing someone's signature on a document:
+
+```
+GET /api/v1/s2s/users/{user_id}/signature?tenant_id=<tenant uuid>
+X-API-Key: <internal service key or a registered app key>
+{"exists": true, "version": "...", "updated_at": "2026-12-14T09:00:00Z", "url": "<signed link, valid 10 minutes>"}
+```
+
+`tenant_id` is optional; when given, a user who is not a member of that tenant answers 404, so a service can keep to the tenant it renders for. A user without a signature answers `{"exists": false, "url": ""}`. Go services use the shared `auth-client` helper, which caches the image by version, retries a few times with backoff and never blocks a document: no signature means a blank signature line.
+
 ## Authenticated Password Change
 
 For logged-in users who know their current password (no reset token needed):

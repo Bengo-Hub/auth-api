@@ -686,11 +686,12 @@ func WithoutMFAPolicyMetadata(meta map[string]any) map[string]any {
 // withoutRegistrantOnlyKeys drops profile keys a person may not set on their own account at
 // registration: is_demo marks a shared demo login, which only the platform creates, and the
 // security preferences (recovery contacts, default second-factor method) are set only after a
-// code to the contact proves it.
+// code to the contact proves it. The saved signature reference is set only through the person's
+// own /me/signature endpoints.
 func withoutRegistrantOnlyKeys(profile map[string]any) map[string]any {
 	var out map[string]any
 	for k := range profile {
-		if k == "is_demo" || IsSecurityProfileKey(k) {
+		if k == "is_demo" || k == "signature" || IsSecurityProfileKey(k) {
 			if out == nil {
 				out = copyMetadata(profile)
 			}

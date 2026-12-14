@@ -319,6 +319,8 @@ func New(ctx context.Context, cfg *config.Config, logger *zap.Logger) (*App, err
 	userHandler := handlers.NewUserHandler(entClient, hasher, authService, redisClient, cfg.Redis.Namespace, cfg.App.AuthUIURL, logger).
 		WithSetPasswordLinks(authService)
 	userHandler.SetAccessResolver(accessResolver)
+	// Saved user signatures live on the private bucket (auth/users/<id>/signatures/).
+	userHandler.SetSignatureStore(mediaStore)
 	// Profile pictures still inline as data: URIs move to object storage once (no-op after).
 	go func() {
 		rctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
@@ -404,6 +406,7 @@ func New(ctx context.Context, cfg *config.Config, logger *zap.Logger) (*App, err
 			S2SUserVerifiedPhone:               authHandler.S2SUserVerifiedPhone,
 			S2SRecordProvenPhone:               authHandler.S2SRecordProvenPhone,
 			S2SUserMergedFrom:                  authHandler.S2SUserMergedFrom,
+			S2SUserSignature:                   userHandler.S2SUserSignature,
 			AdminMergeUser:                     authHandler.AdminMergeUser,
 			ListMyEmails:                       authHandler.ListMyEmails,
 			ListMyIdentities:                   authHandler.ListMyIdentities,

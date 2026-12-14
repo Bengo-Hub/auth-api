@@ -234,6 +234,9 @@ type AuthHandlers struct {
 	S2SRecordProvenPhone http.HandlerFunc
 	// S2SUserMergedFrom lists the accounts folded into a user (Hadia moves their owner data).
 	S2SUserMergedFrom http.HandlerFunc
+	// S2SUserSignature answers a user's saved signature (exists, version, signed link) for a
+	// service that prints it on a document.
+	S2SUserSignature http.HandlerFunc
 	// AdminMergeUser folds one account into another (platform owners only).
 	AdminMergeUser http.HandlerFunc
 	// S2SMFAStatus/S2SMFAVerify let a service with its own separate login
@@ -448,6 +451,14 @@ func NewRouter(deps RouterDeps) http.Handler {
 				// Self-service profile update (name, avatar URL, preferences)
 				if deps.UserHandler != nil {
 					r.Patch("/me", deps.UserHandler.UpdateMyProfile)
+					// One saved signature per user, reused on approvals and documents in every
+					// service (private object storage; user_signature.go).
+					r.Route("/me/signature", func(r chi.Router) {
+						r.Get("/", deps.UserHandler.GetMySignature)
+						r.Put("/", deps.UserHandler.PutMySignature)
+						r.Delete("/", deps.UserHandler.DeleteMySignature)
+						r.Get("/image", deps.UserHandler.GetMySignatureImage)
+					})
 				}
 				r.Post("/logout", deps.AuthHandlers.Logout)
 				r.Route("/mfa", func(r chi.Router) {
@@ -924,6 +935,11 @@ func NewRouter(deps RouterDeps) http.Handler {
 			}
 			if deps.AuthHandlers.S2SUserMergedFrom != nil {
 				r.Get("/api/v1/s2s/users/{user_id}/merged-from", deps.AuthHandlers.S2SUserMergedFrom)
+			}
+			// S2S saved signature (meta and a ten-minute signed link) for document rendering;
+			// ?tenant_id= keeps the lookup to members of that tenant.
+			if deps.AuthHandlers.S2SUserSignature != nil {
+				r.Get("/api/v1/s2s/users/{user_id}/signature", deps.AuthHandlers.S2SUserSignature)
 			}
 			// No clash with the /users/{user_id}/... routes above: those have one more segment.
 			if deps.AuthHandlers.S2SUserByPhone != nil {

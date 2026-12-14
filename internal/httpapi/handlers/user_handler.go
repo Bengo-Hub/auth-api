@@ -44,6 +44,8 @@ type UserHandler struct {
 	setPassword    SetPasswordLinker // invite set-password links (set_password_link.go)
 	// access reads the role catalogue for the member-manage rule (tenant_rbac.go).
 	access *access.Resolver
+	// signatures keeps users' saved signatures (private object storage, user_signature.go).
+	signatures *objectstore.Store
 }
 
 // SetAccessResolver wires the role catalogue the member password actions check against.
@@ -323,15 +325,16 @@ func (h *UserHandler) AdminUpdateUser(w http.ResponseWriter, r *http.Request) {
 		// keeps whatever the account has now, whatever the body says.
 		// The security preferences (recovery contacts, default second-factor method) likewise
 		// change only through the account's own security settings, after a code proves them.
+		// The saved signature changes only through the person's own /me/signature endpoints.
 		profile := make(map[string]any, len(req.Profile)+1)
 		for k, v := range req.Profile {
-			if k != memberkind.ProfileKey && !auth.IsSecurityProfileKey(k) {
+			if k != memberkind.ProfileKey && !auth.IsSecurityProfileKey(k) && k != signatureProfileKey {
 				profile[k] = v
 			}
 		}
 		if current, cErr := h.ent.User.Get(r.Context(), userID); cErr == nil {
 			for k, v := range current.Profile {
-				if k == memberkind.ProfileKey || auth.IsSecurityProfileKey(k) {
+				if k == memberkind.ProfileKey || auth.IsSecurityProfileKey(k) || k == signatureProfileKey {
 					profile[k] = v
 				}
 			}
