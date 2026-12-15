@@ -177,7 +177,7 @@ func (s *Service) joinTenantWith(ctx context.Context, userEntity *ent.User, tena
 				"platform_tenant": tenantEntity.Slug == platformTenantSlug},
 		})
 	}
-	s.publishEvent(ctx, tenantEntity.ID, "auth.user", userEntity.ID, "created", map[string]any{
+	s.publishEvent(ctx, tenantEntity.ID, "auth.user", userEntity.ID, "created", withCustomerBirthday(map[string]any{
 		"user_id":        userEntity.ID.String(),
 		"email":          userEntity.Email,
 		"full_name":      profileStr(userEntity.Profile, "name"),
@@ -187,8 +187,21 @@ func (s *Service) joinTenantWith(ctx context.Context, userEntity *ent.User, tena
 		"roles":          []string{role},
 		"method":         method,
 		"email_verified": userEntity.EmailVerified,
-	})
+	}, role, userEntity.Profile))
 	return true, nil
+}
+
+// withCustomerBirthday adds the optional profile.birthday ("DD/MM" or "DD/MM/YYYY") to an
+// auth.user.created payload, for a customer only: the storefront passes it to the CRM. Staff and
+// owner birthdays stay in auth-api, since the event reaches every service.
+func withCustomerBirthday(payload map[string]any, role string, profile map[string]any) map[string]any {
+	if strings.TrimSpace(role) != "customer" {
+		return payload
+	}
+	if b := strings.TrimSpace(profileStr(profile, "birthday")); b != "" {
+		payload["birthday"] = b
+	}
+	return payload
 }
 
 // selfJoinAllowed reports whether a public sign-up may join an existing tenant without an invite

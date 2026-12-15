@@ -995,6 +995,7 @@ func (s *Service) Register(ctx context.Context, in RegisterInput) (*AuthResult, 
 	if in.ServiceID != "" {
 		createdPayload["service_id"] = in.ServiceID
 	}
+	withCustomerBirthday(createdPayload, initialRole, userEntity.Profile)
 	s.publishEvent(ctx, tenantEntity.ID, "auth.user", userEntity.ID, "created", createdPayload)
 
 	// The org (and this founding user, in the create_new case) exist now, but a
