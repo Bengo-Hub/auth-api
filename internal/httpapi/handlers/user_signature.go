@@ -22,6 +22,7 @@ import (
 	"go.uber.org/zap"
 	"golang.org/x/image/webp"
 
+	"github.com/bengobox/auth-api/internal/database"
 	"github.com/bengobox/auth-api/internal/ent"
 	"github.com/bengobox/auth-api/internal/ent/tenantmembership"
 	"github.com/bengobox/auth-api/internal/ent/user"
@@ -38,7 +39,7 @@ import (
 
 const (
 	// signatureProfileKey is where the reference sits in User.profile.
-	signatureProfileKey = "signature"
+	signatureProfileKey = database.SignatureProfileKey
 	// maxUserSignatureBytes caps the uploaded image (the decoded bytes of a data URL too).
 	maxUserSignatureBytes = 1 << 20
 	// signatureLinkTTL is how long the S2S download link stays valid.
@@ -404,6 +405,11 @@ func (h *UserHandler) setSignatureRef(ctx context.Context, userID uuid.UUID, nex
 		_ = tx.Rollback()
 		return savedSignature{}, false, err
 	}
+	// Touching the row first locks it, so a profile edit running at the same time is in the map read
+	// below and is not written over. The edit's own side is database.GuardSignature.
+	if err := tx.User.Update().Where(user.ID(userID)).SetUpdatedAt(time.Now()).Exec(ctx); err != nil {
+		return rollback(err)
+	}
 	u, err := tx.User.Get(ctx, userID)
 	if err != nil {
 		return rollback(err)
@@ -424,7 +430,7 @@ func (h *UserHandler) setSignatureRef(ctx context.Context, userID uuid.UUID, nex
 	} else {
 		delete(profile, signatureProfileKey)
 	}
-	if err := tx.User.UpdateOneID(userID).SetProfile(profile).Exec(ctx); err != nil {
+	if err := tx.User.UpdateOneID(userID).SetProfile(profile).Exec(database.WithSignatureWrite(ctx)); err != nil {
 		return rollback(err)
 	}
 	tenantID := h.resolveUserTenantID(ctx, u)

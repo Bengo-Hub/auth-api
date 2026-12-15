@@ -2491,6 +2491,110 @@
         }
       }
     },
+    "/api/v1/auth/me/signature": {
+      "get": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "My saved signature",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "401": {
+            "description": "Missing or invalid access token"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Save or replace my signature",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "signature_data_url": {
+                    "type": "string",
+                    "description": "data:image/png;base64,..."
+                  }
+                }
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "signature_image": {
+                    "type": "string",
+                    "format": "binary"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "description": "Not a PNG, or larger than 1 MB"
+          },
+          "401": {
+            "description": "Missing or invalid access token"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Delete my signature",
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "401": {
+            "description": "Missing or invalid access token"
+          }
+        }
+      }
+    },
+    "/api/v1/auth/me/signature/image": {
+      "get": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "My signature image (PNG)",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not modified"
+          },
+          "401": {
+            "description": "Missing or invalid access token"
+          },
+          "404": {
+            "description": "No saved signature"
+          }
+        }
+      }
+    },
     "/api/v1/auth/me/phones/{id}/primary": {
       "post": {
         "tags": [
@@ -3087,6 +3191,135 @@
         "responses": {
           "200": {
             "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/s2s/users/{user_id}/signature": {
+      "get": {
+        "tags": [
+          "Service to service"
+        ],
+        "summary": "A user's saved signature and a short download link",
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tenant_id",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "internalKey": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "401": {
+            "description": "Missing or invalid X-API-Key"
+          },
+          "404": {
+            "description": "Unknown user, or not a member of tenant_id"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Service to service"
+        ],
+        "summary": "Save or replace a user's signature",
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "internalKey": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "signature_data_url": {
+                    "type": "string",
+                    "description": "data:image/png;base64,..."
+                  }
+                }
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "signature_image": {
+                    "type": "string",
+                    "format": "binary"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "description": "Not a PNG, or larger than 1 MB"
+          },
+          "401": {
+            "description": "Missing or invalid X-API-Key"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Service to service"
+        ],
+        "summary": "Delete a user's signature",
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "internalKey": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "401": {
+            "description": "Missing or invalid X-API-Key"
           }
         }
       }

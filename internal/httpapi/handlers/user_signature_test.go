@@ -19,6 +19,7 @@ import (
 	"github.com/google/uuid"
 	"go.uber.org/zap"
 
+	"github.com/bengobox/auth-api/internal/database"
 	"github.com/bengobox/auth-api/internal/ent"
 	"github.com/bengobox/auth-api/internal/ent/outboxevent"
 	authmiddleware "github.com/bengobox/auth-api/internal/httpapi/middleware"
@@ -137,6 +138,7 @@ func TestSignatureOfOwnFolderOnly(t *testing.T) {
 func signatureTestHandler(t *testing.T) (*UserHandler, *ent.Client, map[string][]byte) {
 	t.Helper()
 	client := newResellerTestClient(t)
+	database.GuardSignature(client)
 	objects, endpoint := fakeR2(t)
 	store, err := objectstore.New("auth", objectstore.Config{
 		Endpoint: endpoint, AccessKeyID: "AK", SecretAccessKey: "SK",
@@ -356,5 +358,48 @@ func TestS2SPutAndDeleteUserSignature(t *testing.T) {
 	}
 	if _, ok := signatureOf(client.User.GetX(ctx, u.ID)); ok || len(storedKeys(objects, u.ID)) != 0 {
 		t.Error("s2s delete must remove the image and the profile reference")
+	}
+}
+
+// A profile edit that read the profile before a signature save and writes it after must not put the
+// old reference back, and must still keep its own change.
+func TestProfileEditKeepsASignatureSavedMeanwhile(t *testing.T) {
+	h, client, _ := signatureTestHandler(t)
+	ctx := context.Background()
+	ten := client.Tenant.Create().SetName("Race").SetSlug("race-" + uuid.NewString()[:8]).SaveX(ctx)
+	u := client.User.Create().SetEmail("race-" + uuid.NewString()[:8] + "@example.com").
+		SetPrimaryTenantID(ten.ID.String()).SetProfile(map[string]any{"name": "Before"}).SaveX(ctx)
+	putSignature(t, h, u.ID, signaturePNG(t, true, color.NRGBA{0, 0, 0, 255}))
+
+	// Runs inside the guard, between its read and the write: the save that overlaps.
+	saves, latest := 0, ""
+	client.User.Use(func(next ent.Mutator) ent.Mutator {
+		return ent.MutateFunc(func(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+			um, ok := m.(*ent.UserMutation)
+			if ok && um.Op().Is(ent.OpUpdateOne) && saves == 0 {
+				if p, set := um.Profile(); set && p["name"] == "After" {
+					saves++
+					out := putSignature(t, h, u.ID, signaturePNG(t, true, color.NRGBA{0, 0, 200, 255}))
+					latest, _ = out["version"].(string)
+				}
+			}
+			return next.Mutate(ctx, m)
+		})
+	})
+
+	stale := client.User.GetX(ctx, u.ID).Profile
+	stale["name"] = "After"
+	got, err := client.User.UpdateOneID(u.ID).SetProfile(stale).Save(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range []*ent.User{got, client.User.GetX(ctx, u.ID)} {
+		sig, ok := signatureOf(row)
+		if saves != 1 || !ok || latest == "" || sig.Version != latest {
+			t.Fatalf("signature = %+v, want version %q (overlapping saves: %d)", sig, latest, saves)
+		}
+		if row.Profile["name"] != "After" {
+			t.Fatalf("the profile edit was lost: %v", row.Profile)
+		}
 	}
 }
