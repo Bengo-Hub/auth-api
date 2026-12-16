@@ -81,6 +81,11 @@ A change that has to ship with the code that needs it is written in the reposito
 | File | Type | Version | Change |
 |---|---|---|---|
 | `privacy-policy-v2.html` | PRIVACY_POLICY | 2 (after 1) | Section 5G, Login with TikTok |
+| `privacy-policy-v3.html` | PRIVACY_POLICY | 3 (after 2) | Google Ads conversions through the Data Manager API |
+| `privacy-policy-v4.html` | PRIVACY_POLICY | 4 (after 3) | Every Google permission named with the feature that uses it, and Limited Use |
+| `privacy-policy-v5.html` | PRIVACY_POLICY | 5 (after 4) | Meta data, AI replies to leads, Meta token retention |
+| `privacy-policy-v6.html` | PRIVACY_POLICY | 6 (after 5) | WhatsApp inbox backup to the business's Google Drive, corrected storage locations in section 10, Drive and Business Profile permissions. In force since 16 December 2026 |
+| `terms-of-service-v2.html` | TERMS_OF_SERVICE | 2 (after 1) | Section 7, WhatsApp inbox backup and deleting a backed-up month. In force since 16 December 2026 |
 
 ## Social sign-in tokens
 
