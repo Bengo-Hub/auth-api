@@ -74,6 +74,18 @@ var Revisions = []Revision{
 		After:    "4",
 		Summary:  "Meta data, matching our Meta App Review answers: who is responsible for Meta Platform Data; how we handle public authority requests, and that we had no national security requests in the past 12 months; MarketFlow's AI replies to leads (emails and phone numbers removed, first name may be included, a person takes over after a few replies); Cerebras added to the language AI sub-processors; Meta token retention; the conversion events line removed, as MarketFlow sends none to Meta today.",
 	},
+	{
+		Document: Document{DocType: "PRIVACY_POLICY", Title: "Privacy Policy", File: "privacy-policy-v6.html"},
+		Version:  "6",
+		After:    "5",
+		Summary:  "Section 8: a business can back up its WhatsApp inbox to its own Google Drive, and a backed-up month may then be deleted from our servers. Section 10 corrected: databases are in Germany and their backups in Western Europe, while uploaded files are stored with Cloudflare in North America. Section 5F names the Google Drive and Google Business Profile permissions.",
+	},
+	{
+		Document: Document{DocType: "TERMS_OF_SERVICE", Title: "Terms of Service", File: "terms-of-service-v2.html"},
+		Version:  "2",
+		After:    "1",
+		Summary:  "Section 7: businesses can back up their WhatsApp inbox to their own Google Drive, and we may delete a month's messages from our servers once that backup is confirmed.",
+	},
 }
 
 // HTML returns the document's body.
