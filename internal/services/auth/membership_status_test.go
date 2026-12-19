@@ -225,3 +225,40 @@ func TestLoginSkipsAPrimaryTenantTheUserLeft(t *testing.T) {
 		t.Fatalf("primary tenant %s, want %s", got, w.hadia.ID)
 	}
 }
+
+// Owner decision 2026-12-19: a platform owner signs in to any tenant through social sign-in too, as
+// password sign-in already allowed, without a membership being created. Others still need an invite.
+func TestPlatformOwnerSocialSignInNeedsNoMembership(t *testing.T) {
+	s, client, _ := newPhoneSignupTestService(t)
+	ctx := context.Background()
+	sfx := uuid.NewString()[:8]
+	shop, err := client.Tenant.Create().SetName("Shop").SetSlug("shop-" + sfx).SetStatus("active").Save(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	platform, err := client.Tenant.Create().SetName("Codevertex").SetSlug(platformTenantSlug).SetStatus("active").Save(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner, err := client.User.Create().SetEmail("owner-" + sfx + "@mail.test").SetStatus("active").Save(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.TenantMembership.Create().SetUserID(owner.ID).SetTenantID(platform.ID).SetRoles([]string{"superuser"}).Save(ctx); err != nil {
+		t.Fatal(err)
+	}
+	stranger, err := client.User.Create().SetEmail("someone-" + sfx + "@mail.test").SetStatus("active").Save(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.ensureMembership(ctx, owner, shop, "member", nil); err != nil {
+		t.Fatalf("platform owner refused: %v", err)
+	}
+	if n, _ := client.TenantMembership.Query().Where(tenantmembership.UserID(owner.ID), tenantmembership.TenantID(shop.ID)).Count(ctx); n != 0 {
+		t.Fatalf("platform owner was made a member (%d rows)", n)
+	}
+	if err := s.ensureMembership(ctx, stranger, shop, "member", nil); err != ErrTenantMembershipRequired {
+		t.Fatalf("non-member staff sign-in: got %v, want ErrTenantMembershipRequired", err)
+	}
+}

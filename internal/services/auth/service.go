@@ -2270,6 +2270,11 @@ func (s *Service) ensureMembership(ctx context.Context, userEntity *ent.User, te
 		}
 		return nil
 	}
+	// A platform owner may sign in to any tenant without joining it, exactly as password sign-in
+	// and /authorize already allow. No membership is created for them.
+	if s.isPlatformOwnerUser(ctx, userEntity.ID) {
+		return nil
+	}
 	customerApp := role != "member"
 	selfRegister := false
 	if !customerApp && tenantEntity.Slug == platformTenantSlug {

@@ -109,7 +109,8 @@ func (s *Service) CompleteSocialMFA(ctx context.Context, in SocialMFAInput) (*Au
 	if err != nil {
 		return nil, fmt.Errorf("check tenant membership: %w", err)
 	}
-	if !member {
+	// Platform owners sign in to any tenant without a membership (see ensureMembership).
+	if !member && !s.isPlatformOwnerUser(ctx, userEntity.ID) {
 		return nil, ErrTenantMembershipRequired
 	}
 
