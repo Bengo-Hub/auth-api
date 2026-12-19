@@ -1,6 +1,7 @@
 # Tenant merge: one business becomes an outlet of another
 
-Date: 2026-12-19. Owner: platform owner (Codevertex). Status: design, awaiting approval.
+Date: 2026-12-19. Owner: platform owner (Codevertex). Status: approved by the owner 2026-12-19; build deferred until Taka confirms the
+Nook merge. Paid time left on S's plan is not refunded (owner, 2026-12-19).
 
 ## Intent and why
 
