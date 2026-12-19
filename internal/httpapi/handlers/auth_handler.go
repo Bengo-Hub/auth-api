@@ -299,6 +299,8 @@ type AuthHandler struct {
 	extraLogoutHosts func(context.Context) []string
 	// cookieOnlyOrigins get sign-in replies without refresh_token and session_id (see cookieOnlyOrigin).
 	cookieOnlyOrigins []string
+	// membershipServices fills services in GET /auth/me/memberships (membership_services.go).
+	membershipServices MembershipServices
 }
 
 // NewAuthHandler constructs a handler. redis and redisNamespace are optional; when set, GET /auth/me responses are cached with TTL = token expiry.
@@ -1332,10 +1334,10 @@ func (h *AuthHandler) GetUseCaseConfig(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, config)
 }
 
-// MyMemberships returns the active tenants the session user belongs to.
-// Consumed by the auth-ui organisation picker (wrong-organisation recovery):
-// it authenticates via the bb_session cookie, so it works mid-SSO-flow before
-// any service token exists.
+// MyMemberships returns the active tenants the session user belongs to, each with the
+// services it can use. Consumed by the auth-ui organisation picker (wrong-organisation
+// recovery, via the bb_session cookie mid-SSO-flow) and by every app's organisation switcher
+// (bearer token, ?service=<tag>).
 func (h *AuthHandler) MyMemberships(w http.ResponseWriter, r *http.Request) {
 	claims, ok := authmiddleware.ClaimsFromContext(r.Context())
 	if !ok {
@@ -1354,16 +1356,9 @@ func (h *AuthHandler) MyMemberships(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "server_error", "failed to list organisations", map[string]any{"request_id": reqID})
 		return
 	}
-	tenants := make([]map[string]any, 0, len(memberships))
-	for _, m := range memberships {
-		if m.Edges.Tenant != nil && m.Edges.Tenant.Status == "active" {
-			tenants = append(tenants, map[string]any{
-				"id":   m.Edges.Tenant.ID.String(),
-				"name": m.Edges.Tenant.Name,
-				"slug": m.Edges.Tenant.Slug,
-			})
-		}
-	}
+	// ?service=pos keeps only organisations that can use that app (the in-app switcher).
+	service := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("service")))
+	tenants := h.buildMemberships(r.Context(), memberships, service)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"tenants":           tenants,
 		"is_platform_owner": claims.IsPlatformOwner,

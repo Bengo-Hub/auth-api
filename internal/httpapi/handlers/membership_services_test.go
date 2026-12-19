@@ -1,0 +1,191 @@
+package handlers
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/alicebob/miniredis/v2"
+	"github.com/golang-jwt/jwt/v5"
+	"github.com/google/uuid"
+	"github.com/redis/go-redis/v9"
+	"go.uber.org/zap"
+
+	"github.com/bengobox/auth-api/internal/ent"
+	authmiddleware "github.com/bengobox/auth-api/internal/httpapi/middleware"
+	"github.com/bengobox/auth-api/internal/token"
+)
+
+type membershipsFake struct {
+	AuthService
+	memberships []*ent.TenantMembership
+}
+
+func (f *membershipsFake) ListUserTenantMemberships(context.Context, uuid.UUID) ([]*ent.TenantMembership, error) {
+	return f.memberships, nil
+}
+
+func member(t *ent.Tenant) *ent.TenantMembership {
+	return &ent.TenantMembership{Edges: ent.TenantMembershipEdges{Tenant: t}}
+}
+
+type membershipsReply struct {
+	Tenants []struct {
+		Slug        string   `json:"slug"`
+		Services    []string `json:"services"`
+		AllServices bool     `json:"all_services"`
+	} `json:"tenants"`
+}
+
+func callMemberships(t *testing.T, h *AuthHandler, query string) membershipsReply {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/auth/me/memberships"+query, nil)
+	claims := &token.Claims{RegisteredClaims: jwt.RegisteredClaims{Subject: uuid.NewString()}}
+	req = req.WithContext(authmiddleware.ContextWithClaims(req.Context(), claims))
+	rec := httptest.NewRecorder()
+	h.MyMemberships(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
+	}
+	var out membershipsReply
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func switcherFixture() (*AuthHandler, map[string]*ent.Tenant) {
+	tenants := map[string]*ent.Tenant{
+		"urban-loft": {ID: uuid.New(), Slug: "urban-loft", Name: "Urban Loft", Status: "active"},
+		"the-nook":   {ID: uuid.New(), Slug: "the-nook", Name: "The Nook", Status: "active"},
+		"codevertex": {ID: uuid.New(), Slug: "codevertex", Name: "Codevertex", Status: "active"},
+		"flaky":      {ID: uuid.New(), Slug: "flaky", Name: "Flaky", Status: "active"},
+		"closed":     {ID: uuid.New(), Slug: "closed", Name: "Closed", Status: "suspended"},
+	}
+	tags := map[uuid.UUID][]string{
+		tenants["urban-loft"].ID: {"pos", "inventory", "treasury"},
+		tenants["the-nook"].ID:   {"treasury"},
+		tenants["closed"].ID:     {"pos"},
+	}
+	tagsOf := func(_ context.Context, id uuid.UUID) ([]string, error) {
+		if id == tenants["flaky"].ID {
+			return nil, errors.New("subscriptions-api down")
+		}
+		return tags[id], nil
+	}
+	fake := &membershipsFake{}
+	for _, slug := range []string{"urban-loft", "the-nook", "codevertex", "flaky", "closed"} {
+		fake.memberships = append(fake.memberships, member(tenants[slug]))
+	}
+	h := NewAuthHandler(fake, nil, nil, zap.NewNop(), nil, "test", "", nil)
+	h.SetMembershipServices(NewMembershipServices(tagsOf, nil, "test"))
+	return h, tenants
+}
+
+func slugs(r membershipsReply) []string {
+	out := make([]string, 0, len(r.Tenants))
+	for _, t := range r.Tenants {
+		out = append(out, t.Slug)
+	}
+	return out
+}
+
+func TestMyMembershipsListsServicesPerOrganisation(t *testing.T) {
+	h, _ := switcherFixture()
+	out := callMemberships(t, h, "")
+	got := map[string]int{}
+	for i, tn := range out.Tenants {
+		got[tn.Slug] = i
+	}
+	if _, ok := got["closed"]; ok {
+		t.Fatal("suspended tenant listed")
+	}
+	if len(out.Tenants) != 4 {
+		t.Fatalf("want 4 organisations, got %v", slugs(out))
+	}
+	if s := out.Tenants[got["urban-loft"]].Services; len(s) != 3 {
+		t.Fatalf("urban-loft services = %v", s)
+	}
+	if !out.Tenants[got["codevertex"]].AllServices {
+		t.Fatal("platform tenant should serve every app")
+	}
+	if s := out.Tenants[got["flaky"]].Services; s != nil {
+		t.Fatalf("unknown services should be null, got %v", s)
+	}
+}
+
+func TestMyMembershipsServiceFilter(t *testing.T) {
+	h, _ := switcherFixture()
+	// treasury: both of Taka's organisations, the platform tenant, and the one whose plan
+	// could not be read (the app's own sign-in still checks it).
+	if got := slugs(callMemberships(t, h, "?service=Treasury")); len(got) != 4 {
+		t.Fatalf("treasury filter = %v", got)
+	}
+	got := slugs(callMemberships(t, h, "?service=pos"))
+	for _, s := range got {
+		if s == "the-nook" {
+			t.Fatalf("the-nook has no pos plan but was listed: %v", got)
+		}
+	}
+	if len(got) != 3 {
+		t.Fatalf("pos filter = %v", got)
+	}
+}
+
+func TestMyMembershipsNoLookupKeepsOldShape(t *testing.T) {
+	h, _ := switcherFixture()
+	h.SetMembershipServices(nil)
+	out := callMemberships(t, h, "?service=pos")
+	if len(out.Tenants) != 4 {
+		t.Fatalf("without a lookup every active organisation is kept, got %v", slugs(out))
+	}
+}
+
+func TestMembershipServicesCachesAndExempts(t *testing.T) {
+	mr := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	calls := 0
+	lookup := NewMembershipServices(func(context.Context, uuid.UUID) ([]string, error) {
+		calls++
+		return []string{"pos"}, nil
+	}, rdb, "ns")
+	ctx := context.Background()
+	tn := &ent.Tenant{ID: uuid.New(), Slug: "urban-loft"}
+	for i := 0; i < 2; i++ {
+		tags, all, err := lookup(ctx, tn)
+		if err != nil || all || len(tags) != 1 || tags[0] != "pos" {
+			t.Fatalf("lookup %d = %v %v %v", i, tags, all, err)
+		}
+	}
+	if calls != 1 {
+		t.Fatalf("subscriptions-api called %d times, want 1 (cached)", calls)
+	}
+	if ttl := mr.TTL("ns:member_services:" + tn.ID.String()); ttl != membershipServicesTTL {
+		t.Fatalf("cache ttl = %v", ttl)
+	}
+
+	for _, ex := range []*ent.Tenant{
+		{ID: uuid.New(), Slug: "demo", IsDemo: true},
+		{ID: uuid.New(), Slug: "x", SubscriptionExempt: true},
+	} {
+		if _, all, _ := lookup(ctx, ex); !all {
+			t.Fatalf("%s should serve every app", ex.Slug)
+		}
+	}
+	if _, all, _ := NewMembershipServices(nil, nil, "ns")(ctx, tn); !all {
+		t.Fatal("subscriptions off should serve every app")
+	}
+
+	failing := NewMembershipServices(func(context.Context, uuid.UUID) ([]string, error) {
+		return nil, errors.New("down")
+	}, rdb, "ns2")
+	if _, _, err := failing(ctx, tn); err == nil {
+		t.Fatal("want error")
+	}
+	if mr.Exists("ns2:member_services:" + tn.ID.String()) {
+		t.Fatal("a failed lookup must not be cached")
+	}
+}

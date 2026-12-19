@@ -2413,6 +2413,18 @@
           "Auth"
         ],
         "summary": "My memberships",
+        "description": "Active organisations of the signed-in person. Each has services (active service tags; [] none, null unknown) and all_services (never plan-gated). With service, only organisations that can use that app are listed; unknown services are kept. Feeds every app's organisation switcher.",
+        "parameters": [
+          {
+            "name": "service",
+            "in": "query",
+            "required": false,
+            "description": "Service tag, e.g. pos or treasury",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "OK"

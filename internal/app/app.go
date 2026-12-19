@@ -292,6 +292,7 @@ func New(ctx context.Context, cfg *config.Config, logger *zap.Logger) (*App, err
 	domainHandler := handlers.NewDomainHandler(domainSvc, adminHandler.CanManageTenant, logger)
 	authService.SetExtraTrustedHosts(domainSvc.ActiveHosts)
 	authHandler.SetExtraLogoutHosts(domainSvc.ActiveHosts)
+	authHandler.SetMembershipServices(handlers.NewMembershipServices(MemberServiceTags(subClient), redisClient, cfg.Redis.Namespace))
 	if domainSvc.Enabled() {
 		go func() {
 			every := time.Duration(max(cfg.Domains.ReconcileSeconds, 10)) * time.Second
@@ -695,6 +696,24 @@ func MemberPlanLookup(subClient *subscriptionclient.Client) access.EntitlementFu
 			tags = []string{}
 		}
 		return tags, sub.BillingMode, nil
+	}
+}
+
+// MemberServiceTags reads a tenant's active service tags for the organisation switcher: nil
+// when subscriptions are off (every tenant ungated), empty when the tenant has no subscription.
+func MemberServiceTags(subClient *subscriptionclient.Client) func(context.Context, uuid.UUID) ([]string, error) {
+	if subClient == nil {
+		return nil
+	}
+	return func(ctx context.Context, tenantID uuid.UUID) ([]string, error) {
+		sub, err := subClient.GetTenantSubscription(ctx, tenantID)
+		if err != nil {
+			return nil, err
+		}
+		if sub == nil || sub.ActiveServiceTags == nil {
+			return []string{}, nil
+		}
+		return sub.ActiveServiceTags, nil
 	}
 }
 
