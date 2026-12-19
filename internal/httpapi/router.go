@@ -195,6 +195,9 @@ type AuthHandlers struct {
 	AddTenantMember    http.HandlerFunc
 	ListTenantMembers  http.HandlerFunc
 	UpdateTenantMember http.HandlerFunc
+	// Staff granted the organisation switcher beyond owners and admins (org_switcher_grants.go).
+	GetOrgSwitcherMembers http.HandlerFunc
+	PutOrgSwitcherMembers http.HandlerFunc
 	// S2SMemberOutletLimit answers which outlets a member is limited to.
 	S2SMemberOutletLimit http.HandlerFunc
 	RemoveTenantMember   http.HandlerFunc
@@ -623,6 +626,10 @@ func NewRouter(deps RouterDeps) http.Handler {
 						r.Post("/backup", deps.AuthHandlers.AdminStartTenantBackup)
 						r.Get("/backup/download", deps.AuthHandlers.AdminDownloadTenantBackup)
 						r.Get("/backup/services", deps.AuthHandlers.AdminBackupServices)
+					}
+					if deps.AuthHandlers.GetOrgSwitcherMembers != nil {
+						r.Get("/org-switcher-members", deps.AuthHandlers.GetOrgSwitcherMembers)
+						r.Put("/org-switcher-members", deps.AuthHandlers.PutOrgSwitcherMembers)
 					}
 					r.Route("/members", func(r chi.Router) {
 						r.Post("/", deps.AuthHandlers.AddTenantMember)

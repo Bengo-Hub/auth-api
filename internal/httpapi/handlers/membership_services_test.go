@@ -28,8 +28,11 @@ func (f *membershipsFake) ListUserTenantMemberships(context.Context, uuid.UUID) 
 	return f.memberships, nil
 }
 
-func member(t *ent.Tenant) *ent.TenantMembership {
-	return &ent.TenantMembership{Edges: ent.TenantMembershipEdges{Tenant: t}}
+func member(t *ent.Tenant, roles ...string) *ent.TenantMembership {
+	if len(roles) == 0 {
+		roles = []string{"superuser"}
+	}
+	return &ent.TenantMembership{TenantID: t.ID, Roles: roles, Status: "active", Edges: ent.TenantMembershipEdges{Tenant: t}}
 }
 
 type membershipsReply struct {
@@ -42,8 +45,12 @@ type membershipsReply struct {
 
 func callMemberships(t *testing.T, h *AuthHandler, query string) membershipsReply {
 	t.Helper()
+	return callMembershipsAs(t, h, query, &token.Claims{RegisteredClaims: jwt.RegisteredClaims{Subject: uuid.NewString()}})
+}
+
+func callMembershipsAs(t *testing.T, h *AuthHandler, query string, claims *token.Claims) membershipsReply {
+	t.Helper()
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/auth/me/memberships"+query, nil)
-	claims := &token.Claims{RegisteredClaims: jwt.RegisteredClaims{Subject: uuid.NewString()}}
 	req = req.WithContext(authmiddleware.ContextWithClaims(req.Context(), claims))
 	rec := httptest.NewRecorder()
 	h.MyMemberships(rec, req)
@@ -132,6 +139,38 @@ func TestMyMembershipsServiceFilter(t *testing.T) {
 	}
 	if len(got) != 3 {
 		t.Fatalf("pos filter = %v", got)
+	}
+}
+
+func TestSwitcherListsOnlyOrganisationsThePersonAdministers(t *testing.T) {
+	loft := &ent.Tenant{ID: uuid.New(), Slug: "urban-loft", Name: "Urban Loft", Status: "active"}
+	nook := &ent.Tenant{ID: uuid.New(), Slug: "the-nook", Name: "The Nook", Status: "active"}
+	hadia := &ent.Tenant{ID: uuid.New(), Slug: "hadia", Name: "Hadia", Status: "active"}
+	gone := &ent.Tenant{ID: uuid.New(), Slug: "gone", Name: "Gone", Status: "active"}
+	left := member(gone, "admin")
+	left.Status = "removed"
+	fake := &membershipsFake{memberships: []*ent.TenantMembership{
+		member(loft, "cashier"), member(nook, "superuser"), member(hadia, "staff"), left,
+	}}
+	h := NewAuthHandler(fake, nil, nil, zap.NewNop(), nil, "test", "", nil)
+	h.SetMembershipServices(NewMembershipServices(nil, nil, "test")) // every tenant serves every app
+
+	signedInto := func(tn *ent.Tenant, platform bool) *token.Claims {
+		return &token.Claims{RegisteredClaims: jwt.RegisteredClaims{Subject: uuid.NewString()}, TenantID: tn.ID.String(), IsPlatformOwner: platform}
+	}
+	// A cashier signed in to urban-loft sees urban-loft (current) and the-nook (superuser there),
+	// never hadia where they are plain staff, nor a membership that ended.
+	got := slugs(callMembershipsAs(t, h, "?service=pos", signedInto(loft, false)))
+	if len(got) != 2 || got[0] != "urban-loft" || got[1] != "the-nook" {
+		t.Fatalf("switcher = %v", got)
+	}
+	// A platform owner sees every active membership.
+	if got := slugs(callMembershipsAs(t, h, "?service=pos", signedInto(hadia, true))); len(got) != 3 {
+		t.Fatalf("platform switcher = %v", got)
+	}
+	// Without ?service= (the auth-ui sign-in picker) nothing is filtered by role.
+	if got := slugs(callMembershipsAs(t, h, "", signedInto(loft, false))); len(got) != 4 {
+		t.Fatalf("picker = %v", got)
 	}
 }
 

@@ -512,6 +512,8 @@ func New(ctx context.Context, cfg *config.Config, logger *zap.Logger) (*App, err
 			DeclineInvitation:             adminHandler.DeclineInvitation,
 			ListTenantMembers:             adminHandler.ListTenantMembers,
 			UpdateTenantMember:            adminHandler.UpdateTenantMember,
+			GetOrgSwitcherMembers:         adminHandler.GetOrgSwitcherMembers,
+			PutOrgSwitcherMembers:         adminHandler.PutOrgSwitcherMembers,
 			S2SMemberOutletLimit:          adminHandler.S2SMemberOutletLimit,
 			RemoveTenantMember:            adminHandler.RemoveTenantMember,
 			AdminAssignableRoles:          adminHandler.AssignableRoles,

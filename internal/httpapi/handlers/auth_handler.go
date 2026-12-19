@@ -1358,7 +1358,11 @@ func (h *AuthHandler) MyMemberships(w http.ResponseWriter, r *http.Request) {
 	}
 	// ?service=pos keeps only organisations that can use that app (the in-app switcher).
 	service := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("service")))
-	tenants := h.buildMemberships(r.Context(), memberships, service)
+	scope := switcherScope{platform: claims.IsPlatformOwner, user: userID}
+	if id, err := uuid.Parse(claims.TenantID); err == nil {
+		scope.current = id
+	}
+	tenants := h.buildMemberships(r.Context(), memberships, service, scope)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"tenants":           tenants,
 		"is_platform_owner": claims.IsPlatformOwner,

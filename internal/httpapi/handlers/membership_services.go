@@ -90,14 +90,41 @@ func (e membershipEntry) hasService(service string, known bool) bool {
 	return false
 }
 
-// buildMemberships fills services for each active tenant (in parallel, one lookup per tenant)
-// and keeps only those with service when it is set.
-func (h *AuthHandler) buildMemberships(ctx context.Context, memberships []*ent.TenantMembership, service string) []membershipEntry {
+// switcherScope says who is asking for the in-app switcher list (a ?service= call).
+type switcherScope struct {
+	// current is the tenant the caller's token is for; it is always listed.
+	current uuid.UUID
+	// platform marks a platform owner, who may switch to any organisation they belong to.
+	platform bool
+	// user is the caller, checked against each tenant's cross-business grants.
+	user uuid.UUID
+}
+
+// switchable reports whether m may appear in the switcher: the organisation the person is signed
+// in to, the ones they own or administer, those whose admins granted them cross-business access
+// (org_switcher_grants.go), and every one for a platform owner (owner decision 2026-12-19). A
+// staff member of one business must not see another business (the-nook, hadia, ...) otherwise.
+func (s switcherScope) switchable(m *ent.TenantMembership) bool {
+	if m.Status != "" && m.Status != "active" {
+		return false
+	}
+	if s.platform || m.TenantID == s.current || hasTenantAdminRole(m.Roles) {
+		return true
+	}
+	return s.user != uuid.Nil && orgSwitcherGrants(m.Edges.Tenant)[s.user]
+}
+
+// buildMemberships fills services for each active tenant (in parallel, one lookup per tenant).
+// With service set (the switcher), it keeps only organisations the scope allows that have it.
+func (h *AuthHandler) buildMemberships(ctx context.Context, memberships []*ent.TenantMembership, service string, scope switcherScope) []membershipEntry {
 	tenants := make([]*ent.Tenant, 0, len(memberships))
 	seen := map[uuid.UUID]bool{}
 	for _, m := range memberships {
 		t := m.Edges.Tenant
 		if t == nil || t.Status != "active" || seen[t.ID] {
+			continue
+		}
+		if service != "" && !scope.switchable(m) {
 			continue
 		}
 		seen[t.ID] = true
