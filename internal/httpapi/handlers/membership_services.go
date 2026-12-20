@@ -77,6 +77,9 @@ type membershipEntry struct {
 	AllServices bool `json:"all_services,omitempty"`
 }
 
+// AnyService is the ?service= value of a platform-wide app that every organisation uses.
+const AnyService = "*"
+
 // hasService reports whether the entry can use service. Unknown services count as yes.
 func (e membershipEntry) hasService(service string, known bool) bool {
 	if e.AllServices || !known {
@@ -154,7 +157,9 @@ func (h *AuthHandler) buildMemberships(ctx context.Context, memberships []*ent.T
 		}(i, t)
 	}
 	wg.Wait()
-	if service == "" {
+	// "*" is a platform-wide app every organisation uses (notifications, subscriptions, mail,
+	// ticketing): the switcher's scope applies, the service filter does not.
+	if service == "" || service == AnyService {
 		return entries
 	}
 	out := make([]membershipEntry, 0, len(entries))

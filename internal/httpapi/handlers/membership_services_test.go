@@ -228,3 +228,21 @@ func TestMembershipServicesCachesAndExempts(t *testing.T) {
 		t.Fatal("a failed lookup must not be cached")
 	}
 }
+
+// "*" (a platform-wide app such as notifications or subscriptions) keeps every organisation that
+// the switcher's scope allows, whatever its plan, but never one the person only works in as staff.
+func TestSwitcherAnyServiceKeepsScope(t *testing.T) {
+	h, _ := switcherFixture()
+	if got := slugs(callMemberships(t, h, "?service=*")); len(got) != 4 {
+		t.Fatalf("any-service filter = %v", got)
+	}
+	loft := &ent.Tenant{ID: uuid.New(), Slug: "urban-loft", Name: "Urban Loft", Status: "active"}
+	hadia := &ent.Tenant{ID: uuid.New(), Slug: "hadia", Name: "Hadia", Status: "active"}
+	fake := &membershipsFake{memberships: []*ent.TenantMembership{member(loft, "owner"), member(hadia, "staff")}}
+	h2 := NewAuthHandler(fake, nil, nil, zap.NewNop(), nil, "test", "", nil)
+	h2.SetMembershipServices(NewMembershipServices(func(context.Context, uuid.UUID) ([]string, error) { return []string{}, nil }, nil, "test"))
+	claims := &token.Claims{RegisteredClaims: jwt.RegisteredClaims{Subject: uuid.NewString()}, TenantID: loft.ID.String()}
+	if got := slugs(callMembershipsAs(t, h2, "?service=*", claims)); len(got) != 1 || got[0] != "urban-loft" {
+		t.Fatalf("staff membership listed for any-service: %v", got)
+	}
+}
