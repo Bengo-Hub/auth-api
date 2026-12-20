@@ -434,6 +434,7 @@ func New(ctx context.Context, cfg *config.Config, logger *zap.Logger) (*App, err
 			ConfirmPasswordReset:               authHandler.ConfirmPasswordReset,
 			Me:                                 authHandler.Me,
 			MyMemberships:                      authHandler.MyMemberships,
+			SwitchMySessionTenant:              authHandler.SwitchMySessionTenant,
 			Logout:                             authHandler.Logout,
 			LogoutGet:                          authHandler.LogoutGet,
 			GoogleOAuthStart:                   authHandler.GoogleOAuthStart,

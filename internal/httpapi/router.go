@@ -101,6 +101,8 @@ type AuthHandlers struct {
 	ConfirmPasswordReset                               http.HandlerFunc
 	Me                                                 http.HandlerFunc
 	MyMemberships                                      http.HandlerFunc
+	// The accounts dashboard's organisation switcher (moves the SSO session).
+	SwitchMySessionTenant http.HandlerFunc
 	// Invitations waiting for the signed-in person (audit H4).
 	MyInvitations, AcceptInvitation, DeclineInvitation http.HandlerFunc
 	Logout                                             http.HandlerFunc
@@ -448,6 +450,9 @@ func NewRouter(deps RouterDeps) http.Handler {
 				// Organisation picker source (wrong-organisation SSO recovery)
 				if deps.AuthHandlers.MyMemberships != nil {
 					r.Get("/me/memberships", deps.AuthHandlers.MyMemberships)
+				}
+				if deps.AuthHandlers.SwitchMySessionTenant != nil {
+					r.Post("/me/session/tenant", deps.AuthHandlers.SwitchMySessionTenant)
 				}
 				// Organisations that invited the signed-in person; only they accept or decline (audit H4).
 				if deps.AuthHandlers.MyInvitations != nil {
