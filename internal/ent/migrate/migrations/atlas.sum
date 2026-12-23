@@ -1,4 +1,4 @@
-h1:5PI4lAZl4d7NZlmV0Y2HxhL1CT9/aTrYABFlyWm1iBE=
+h1:wIwPn/b7hBwXTtTyVcshVqHVC4xYMIypG547dsUUSwE=
 20260418145526_initial_with_fix.sql h1:PPhZsHSwYMGYB1hN9CRT/hZUuo/n5QZI+9ZXUlHmXOE=
 20260427115501_add_terms_accepted_to_users.sql h1:HM8zaomTVrJDWTZiGSFknYAAYqUV5Wc/qmh4j3oUcng=
 20260429072541_equity_legal.sql h1:EZ/2ZvuTU11gKbWXXJJTb9KdTKGONFbAiP6jRqFaddA=
@@ -33,3 +33,4 @@ h1:5PI4lAZl4d7NZlmV0Y2HxhL1CT9/aTrYABFlyWm1iBE=
 20261118214720_mfatotp_user_unique.sql h1:oipZRX1pbQAhzSYecHsFNNHxWKobD30PnUKEFI69MHM=
 20261119120000_clear_identity_oauth_tokens.sql h1:jzhDDFZo4Rfot05ewz/ZpYlYOiCq+JrIzJ2yuWa3Yjo=
 20261130090000_refile_github_identities.sql h1:jfFpD0P0m+nZIkZQP68SyKXa8IRPnmNLH655bA0iwPw=
+20261223120000_add_tenant_merges.sql h1:+Najn0ow5xxDD0ZcXO5o+0YUlMNeRBce2Ge/E1T1Es0=
