@@ -51,6 +51,9 @@ type reachPerson struct {
 	owner     bool
 	emails    []string // verified, primary first
 	phones    []string // verified, primary first
+	// otherPhones are numbers on file that were never proven (unverified user_phones, the profile
+	// phone): the last resort for a business with no proven or business number.
+	otherPhones []string
 }
 
 // firstNameOf reads a user's first name from the profile (first_name, else the first word of name
@@ -100,6 +103,38 @@ func verifiedContacts(u *ent.User) (emails, phones []string) {
 	return emails, phones
 }
 
+// unprovenPhones lists a user's phone numbers that were never proven: unverified user_phones
+// (primary first), then the profile phone the person typed in. verifiedContacts has the proven ones.
+func unprovenPhones(u *ent.User) []string {
+	var out []string
+	ps := append([]*ent.UserPhone(nil), u.Edges.Phones...)
+	sort.SliceStable(ps, func(i, j int) bool { return ps[i].IsPrimary && !ps[j].IsPrimary })
+	for _, p := range ps {
+		if !p.IsVerified {
+			out = append(out, p.Phone)
+		}
+	}
+	for _, k := range []string{"phone", "phone_number"} {
+		if v, _ := u.Profile[k].(string); strings.TrimSpace(v) != "" {
+			out = append(out, strings.TrimSpace(v))
+		}
+	}
+	return out
+}
+
+// tenantMetadataPhones reads the business numbers kept in a tenant's metadata, in order: the
+// WhatsApp number, then the contact phone, then a plain phone. Sign-up and the organisation form
+// store them there, and for many businesses (FBOs, The Nook) the contact_phone column is empty.
+func tenantMetadataPhones(meta map[string]any) []string {
+	var out []string
+	for _, k := range []string{"whatsapp_number", "contact_phone", "phone"} {
+		if v, _ := meta[k].(string); strings.TrimSpace(v) != "" {
+			out = append(out, strings.TrimSpace(v))
+		}
+	}
+	return out
+}
+
 func hasRole(roles []string, want string) bool {
 	for _, r := range roles {
 		if strings.EqualFold(strings.TrimSpace(r), want) {
@@ -130,10 +165,16 @@ func outletContactEmail(meta map[string]any) string {
 }
 
 // pickBroadcastContacts is the rule for where a tenant's broadcasts (greetings, notices) go, per
-// channel, in order: the owners, then the other tenant administrators, using only their verified
+// channel, in order: the owners, then the other tenant administrators, using their verified
 // addresses; then the tenant's configured contact; then the head office outlet's. A sender uses
-// the first valid address and keeps the rest as backups, so a business gets one copy. Unlike
-// billing (pickBillingPhones), unverified personal numbers are never used for broadcasts.
+// the first valid address and keeps the rest as backups, so a business gets one copy.
+//
+// Phones, in order: the owners' and admins' proven numbers; the tenant's contact phone (the
+// column, then the WhatsApp, contact and plain phone in its metadata); the head office outlet's;
+// last, the owners' and admins' numbers on file that were never proven (verified=false). Until 23
+// Dec 2026 the metadata numbers and the unproven ones were skipped, so most owners showed
+// WhatsApp "Not used" although their number was on file. Billing (pickBillingPhones) keeps its
+// own order.
 //
 // Emails are only ever verified ones: a tenant or outlet contact email is used only when it is a
 // verified address of some account (verifiedEmails, lower-cased). On 2026-10-08 tenant contact
@@ -184,9 +225,21 @@ func pickBroadcastContacts(admins []reachPerson, t *ent.Tenant, hq *ent.Outlet, 
 	if t.ContactPhone != nil {
 		addPhone(*t.ContactPhone, "tenant", false, "")
 	}
+	for _, p := range tenantMetadataPhones(t.Metadata) {
+		addPhone(p, "tenant", false, "")
+	}
 	if hq != nil {
 		addVerifiedEmail(outletContactEmail(hq.Metadata), "main_outlet")
 		addPhone(outletContactPhone(hq.Metadata), "main_outlet", false, "")
+	}
+	for _, a := range ordered {
+		source := "admin"
+		if a.owner {
+			source = "owner"
+		}
+		for _, p := range a.otherPhones {
+			addPhone(p, source, false, a.firstName)
+		}
 	}
 	return emails, phones
 }
@@ -276,9 +329,12 @@ func (h *AdminHandler) reachTenants(w http.ResponseWriter, r *http.Request, afte
 		writeError(w, http.StatusInternalServerError, "server_error", "could not load members", nil)
 		return
 	}
+	// A tenant superuser is the business's founder unless they are platform staff (one query).
+	isStaff := h.staffAmong(ctx, members)
+	rank := func(m *ent.TenantMembership) int { return businessAdminRank(m.Roles, isStaff(m.UserID)) }
 	userIDs := []uuid.UUID{}
 	for _, m := range members {
-		if isBillingAdminRole(m.Roles) {
+		if rank(m) > rankNone {
 			userIDs = append(userIDs, m.UserID)
 		}
 	}
@@ -297,12 +353,14 @@ func (h *AdminHandler) reachTenants(w http.ResponseWriter, r *http.Request, afte
 	admins := map[uuid.UUID][]reachPerson{}
 	for _, m := range members {
 		u, ok := users[m.UserID]
-		if !ok || !isBillingAdminRole(m.Roles) {
+		r := rank(m)
+		if !ok || r == rankNone {
 			continue
 		}
 		first, full := firstNameOf(u.Profile)
 		e, p := verifiedContacts(u)
-		admins[m.TenantID] = append(admins[m.TenantID], reachPerson{userID: u.ID, firstName: first, fullName: full, owner: hasRole(m.Roles, "owner"), emails: e, phones: p})
+		admins[m.TenantID] = append(admins[m.TenantID], reachPerson{userID: u.ID, firstName: first, fullName: full,
+			owner: r == rankOwner, emails: e, phones: p, otherPhones: unprovenPhones(u)})
 	}
 
 	hqs := map[uuid.UUID]*ent.Outlet{}

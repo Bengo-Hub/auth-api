@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"net/http"
+	"sort"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
@@ -14,6 +15,7 @@ import (
 	"github.com/bengobox/auth-api/internal/ent/tenant"
 	"github.com/bengobox/auth-api/internal/ent/tenantmembership"
 	"github.com/bengobox/auth-api/internal/ent/user"
+	"github.com/bengobox/auth-api/internal/platformowner"
 )
 
 // tenantByRef resolves an S2S {tenant} path value: a UUID first, then a slug. Not found is an
@@ -34,24 +36,113 @@ type billingContactAdmin struct {
 	PrimaryPhone string // verified or primary user_phones entry
 	ProfilePhone string // profile.phone
 	Email        string
+	// PlatformStaff marks a platform owner (see platformStaffSet): their superuser role on this
+	// tenant is support access, not the business.
+	PlatformStaff bool
 }
 
-// isBillingAdminRole: the tenant's own administrators (admin, pos_admin, ...). superuser and
-// super_admin are left out: on a tenant those are platform staff, never the business paying.
-func isBillingAdminRole(roles []string) bool {
-	for _, r := range roles {
-		r = strings.ToLower(strings.TrimSpace(r))
-		if r == "superuser" || r == "super_admin" {
-			return false
-		}
+// Ranks of a membership among the business's own administrators (businessAdminRank).
+const (
+	rankNone  = 0
+	rankAdmin = 1 // admin, pos_admin and any other *_admin role
+	rankOwner = 2 // owner, or a tenant superuser who is not platform staff
+)
+
+// isSuperRole is true for the superuser roles a tenant admin can never hand out.
+func isSuperRole(r string) bool {
+	switch strings.ToLower(strings.TrimSpace(r)) {
+	case "superuser", "superusers", "super_admin":
+		return true
 	}
+	return false
+}
+
+func holdsSuperRole(roles []string) bool {
 	for _, r := range roles {
-		r = strings.ToLower(strings.TrimSpace(r))
-		if r == "admin" || r == "owner" || strings.HasSuffix(r, "_admin") {
+		if isSuperRole(r) {
 			return true
 		}
 	}
 	return false
+}
+
+// businessAdminRank ranks a membership among the business's own administrators. A superuser role
+// on a client tenant is that business's top role, the one its founder holds. Only when the person
+// is platform staff (platformStaff) is it support access, never the business itself: they are left
+// out whatever other roles they hold. The rule used to drop every superuser, so The Nook's owner,
+// whose only role there is superuser, got neither its greetings nor its bills (23 Dec 2026).
+func businessAdminRank(roles []string, platformStaff bool) int {
+	top := false
+	for _, r := range roles {
+		if isSuperRole(r) {
+			if platformStaff {
+				return rankNone
+			}
+			top = true
+		}
+		if strings.EqualFold(strings.TrimSpace(r), "owner") {
+			top = true
+		}
+	}
+	if top {
+		return rankOwner
+	}
+	for _, r := range roles {
+		r = strings.ToLower(strings.TrimSpace(r))
+		if r == "admin" || strings.HasSuffix(r, "_admin") {
+			return rankAdmin
+		}
+	}
+	return rankNone
+}
+
+// isBillingAdminRole is businessAdminRank for a caller that has not looked up platform staff:
+// every superuser counts as platform staff, so nobody outside the business is ever picked.
+func isBillingAdminRole(roles []string) bool {
+	return businessAdminRank(roles, true) > rankNone
+}
+
+// platformStaffSet returns which of ids are platform staff: platform owners by their active
+// platform tenant membership (platformowner.HasRole, the rule token minting uses). One query, and
+// none when ids is empty. Pass only members holding a superuser role, the only ones it changes.
+func (h *AdminHandler) platformStaffSet(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]bool, error) {
+	out := map[uuid.UUID]bool{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	ms, err := h.ent.TenantMembership.Query().
+		Where(
+			tenantmembership.UserIDIn(ids...),
+			tenantmembership.StatusEQ("active"),
+			tenantmembership.HasTenantWith(tenant.SlugEQ(platformowner.TenantSlug)),
+		).All(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, m := range ms {
+		if platformowner.HasRole(m.Roles) {
+			out[m.UserID] = true
+		}
+	}
+	return out, nil
+}
+
+// staffAmong looks up platform staff among members holding a superuser role. When the lookup
+// fails every such member counts as staff (the old rule), so a database hiccup can only leave a
+// founder out for one page, never put platform staff on a business's messages.
+func (h *AdminHandler) staffAmong(ctx context.Context, members []*ent.TenantMembership) func(uuid.UUID) bool {
+	var ids []uuid.UUID
+	for _, m := range members {
+		if holdsSuperRole(m.Roles) {
+			ids = append(ids, m.UserID)
+		}
+	}
+	staff, err := h.platformStaffSet(ctx, ids)
+	if err != nil {
+		h.logger.Warn("platform staff lookup failed: every tenant superuser treated as staff", zap.Error(err))
+		return func(uuid.UUID) bool { return true }
+	}
+	return func(id uuid.UUID) bool { return staff[id] }
 }
 
 // outletContactPhone reads an outlet's phone from metadata: contact_phones [{label, value}] (the
@@ -81,10 +172,21 @@ type billingPhone struct {
 }
 
 // pickBillingPhones is the one rule for where a tenant's bills go by phone, in order: the first
-// tenant administrator with a phone (their primary phone, else the profile phone), then the head
-// office outlet's phone, then the tenant's own contact phone. One number per step, and a number
-// already listed is not repeated. A message goes to the first; the rest are its backups.
+// tenant administrator with a phone, the business's owner before its other admins (their primary
+// phone, else the profile phone), then the head office outlet's phone, then the tenant's own
+// contact phone. One number per step, and a number already listed is not repeated. A message goes
+// to the first; the rest are its backups.
 func pickBillingPhones(admins []billingContactAdmin, hqPhone, tenantPhone string) []billingPhone {
+	ranked := make([]billingContactAdmin, 0, len(admins))
+	for _, a := range admins {
+		if businessAdminRank(a.Roles, a.PlatformStaff) > rankNone {
+			ranked = append(ranked, a)
+		}
+	}
+	sort.SliceStable(ranked, func(i, j int) bool {
+		return businessAdminRank(ranked[i].Roles, ranked[i].PlatformStaff) > businessAdminRank(ranked[j].Roles, ranked[j].PlatformStaff)
+	})
+	admins = ranked
 	out := []billingPhone{}
 	seen := map[string]bool{}
 	add := func(p, source string) bool {
@@ -99,9 +201,6 @@ func pickBillingPhones(admins []billingContactAdmin, hqPhone, tenantPhone string
 		return true
 	}
 	for _, a := range admins {
-		if !isBillingAdminRole(a.Roles) {
-			continue
-		}
 		if add(a.PrimaryPhone, "tenant_admin") || add(a.ProfilePhone, "tenant_admin") {
 			break
 		}
@@ -152,9 +251,10 @@ func (h *AdminHandler) S2STenantBillingContact(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusInternalServerError, "server_error", "could not load members", nil)
 		return
 	}
+	isStaff := h.staffAmong(ctx, members)
 	ids := make([]uuid.UUID, 0, len(members))
 	for _, m := range members {
-		if isBillingAdminRole(m.Roles) {
+		if businessAdminRank(m.Roles, isStaff(m.UserID)) > rankNone {
 			ids = append(ids, m.UserID)
 		}
 	}
@@ -176,7 +276,7 @@ func (h *AdminHandler) S2STenantBillingContact(w http.ResponseWriter, r *http.Re
 		if !ok {
 			continue
 		}
-		a := billingContactAdmin{Roles: m.Roles, Email: u.Email}
+		a := billingContactAdmin{Roles: m.Roles, Email: u.Email, PlatformStaff: isStaff(m.UserID)}
 		for _, p := range u.Edges.Phones {
 			if p.IsPrimary || (a.PrimaryPhone == "" && p.IsVerified) {
 				a.PrimaryPhone = p.Phone

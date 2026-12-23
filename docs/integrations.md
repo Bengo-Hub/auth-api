@@ -329,6 +329,22 @@ r.Use(authMiddleware.RequireAuth)
 **REST API Usage**:
 - User lookup for email/phone delivery
 - Tenant lookup for notification preferences
+- `GET /api/v1/s2s/tenants/reach?purpose=broadcast` (platform greetings and notices) and
+  `GET /api/v1/s2s/{tenant}/billing-contact` (bills over WhatsApp), both on the internal key
+
+**Who a business's messages go to (23 Dec 2026).** Both endpoints rank the tenant's members with
+`businessAdminRank`: the owner first (an `owner` role, or a tenant `superuser` who is not platform
+staff), then the admins (`admin`, `*_admin`). Platform staff are platform owners by their
+`codevertex` membership (`platformowner.HasRole`); their superuser role on a client tenant is
+support access, so they never receive the business's messages. Before this date every superuser
+was left out, and The Nook's owner, whose only role there is superuser, got neither greetings nor
+bills. If the staff lookup fails, every superuser counts as staff for that request.
+
+Broadcast phones, in order: the owners' and admins' proven numbers, the tenant's contact phone
+(column, then `whatsapp_number`, `contact_phone`, `phone` in its metadata), the main outlet's phone,
+then the owners' and admins' unproven numbers (unverified phones, profile phone) marked
+`verified: false`. Emails stay verified only. notifications-api adds MarketFlow's business WhatsApp
+number when none of these exists (see notifications-api `docs/occasions.md`).
 
 ### POS Service
 

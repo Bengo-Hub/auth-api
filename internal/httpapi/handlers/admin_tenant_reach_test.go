@@ -91,3 +91,52 @@ func TestVerifiedContactsSkipsPlaceholderEmails(t *testing.T) {
 		t.Errorf("placeholder tenant contact listed: %v", got)
 	}
 }
+
+// Numbers on file that are not proven still reach the business, after every proven and business
+// number: the metadata WhatsApp number of an FBO tenant (empty contact_phone column), then the
+// owner's unverified primary phone and profile phone (WhatsApp "Not used" bug, 23 Dec 2026).
+func TestPickBroadcastContactsPhoneFallbacks(t *testing.T) {
+	tn := &ent.Tenant{Metadata: map[string]any{"whatsapp_number": "+254711000633", "contact_phone": "0711000633", "phone": "0711000999"}}
+	hq := &ent.Outlet{Metadata: map[string]any{"phone": "0700333444"}}
+	admins := []reachPerson{
+		{firstName: "Grace", otherPhones: []string{"0722000555"}},
+		{firstName: "Regina", owner: true, otherPhones: []string{"0733000111", "0733000222"}},
+	}
+	_, phones := pickBroadcastContacts(admins, tn, hq, nil)
+	want := []string{"tenant:+254711000633", "tenant:0711000999", "main_outlet:0700333444", "owner:0733000111", "owner:0733000222", "admin:0722000555"}
+	if len(phones) != len(want) {
+		t.Fatalf("phones %+v", phones)
+	}
+	for i, w := range want {
+		if phones[i].Source+":"+phones[i].Address != w || phones[i].Verified {
+			t.Errorf("phone %d = %s:%s verified=%v, want %s unverified", i, phones[i].Source, phones[i].Address, phones[i].Verified, w)
+		}
+	}
+	if phones[3].FirstName != "Regina" {
+		t.Errorf("an owner's own number greets them by name: %+v", phones[3])
+	}
+	// A proven number always comes before the business and unproven ones.
+	admins = append(admins, reachPerson{firstName: "Ann", phones: []string{"0744000001"}})
+	if _, phones = pickBroadcastContacts(admins, tn, hq, nil); phones[0].Address != "0744000001" || !phones[0].Verified {
+		t.Errorf("proven number first: %+v", phones[0])
+	}
+}
+
+func TestUnprovenPhones(t *testing.T) {
+	u := &ent.User{Profile: map[string]any{"phone": " 0733000111 "}}
+	u.Edges.Phones = []*ent.UserPhone{
+		{Phone: "0733000999", IsVerified: true},
+		{Phone: "0733000222"},
+		{Phone: "0733000333", IsPrimary: true},
+	}
+	got := unprovenPhones(u)
+	want := []string{"0733000333", "0733000222", "0733000111"}
+	if len(got) != len(want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("[%d] = %s, want %s", i, got[i], want[i])
+		}
+	}
+}
