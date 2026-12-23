@@ -1,7 +1,9 @@
 # Tenant merge: one business becomes an outlet of another
 
-Date: 2026-12-19. Owner: platform owner (Codevertex). Status: approved by the owner 2026-12-19; build deferred until Taka confirms the
-Nook merge. Paid time left on S's plan is not refunded (owner, 2026-12-19).
+Date: 2026-12-19. Owner: platform owner (Codevertex). Status: approved by the owner 2026-12-19. Taka
+confirmed the Nook merge on 2026-12-23 and the owner added outlet-level branding and senders (see
+"Update 2026-12-23" at the end); the build is in progress. The production run waits for the owner's
+own go-ahead after the dry run. Paid time left on S's plan is not refunded (owner, 2026-12-19).
 
 ## Intent and why
 
@@ -171,3 +173,95 @@ merge.
 3. **Failure:** fix forward. The account move stays done; a service whose history move fails for
    good shows its reason and a Retry button, and its unmoved rows stay untouched on S until a retry
    succeeds. There is no undo.
+
+## Update 2026-12-23: merge confirmed, outlet brand and sender added
+
+### What the owner said (relayed by the broadcast session, 2026-12-23)
+
+Taka stays owner of both businesses. `the-nook` becomes an outlet of `urban-loft` and shares
+urban-loft's subscription (CRM, treasury, notification and AI credits). The Nook outlet keeps its
+own WhatsApp number, email sender settings and so on, so it never sends as Urban Loft. Core
+services (auth, notifications, subscriptions and the rest) support outlet-level branding: an
+outlet's own brand colours, logo, domains and subdomains, because one business can own
+sub-businesses in the same or a different sector.
+
+### What production holds (read-only checks, 2026-12-23)
+
+| | the-nook (S) | urban-loft (T) |
+|---|---|---|
+| Plan | TREASURY_LITE, trial until 2027-01-19, nothing paid | POWERSUITE_HOSP_PRO, active monthly, renews 2027-01-03 |
+| Products | auth, marketflow, notifications, subscription, treasury | the same plus pos, inventory, ordering, logistics, whatsapp_messaging |
+| Outlets | MAIN "Main / HQ" (hospitality, HQ) | BUSIA "Urban Loft Cafe Busia" (hospitality, HQ); plan allows 5 |
+| Tax PIN in auth | none | on file |
+| eTIMS device in treasury | none | none |
+| Brand in auth | no logo, no colours | logo and colours (primary, secondary, accent) |
+| Taka's role | superuser | admin |
+| Anthony (GM) | admin | admin |
+| MarketFlow WhatsApp number | its own (ends 156) | its own (ends 623) |
+| auth contact_phone column | empty (only metadata.contact_phone set) | |
+
+Since auth-api 9c8383c a tenant superuser who is not a platform owner counts as the business owner
+for broadcasts and the billing contact.
+
+### Blockers the dry run shows today
+
+1. **Tax PIN.** S has no PIN on file and the 2026-12-19 rule blocks a merge when either tenant has
+   none or the two differ. If The Nook trades under the same PIN as Urban Loft, setting that PIN on
+   the-nook clears it; if it is a different taxpayer, the rule blocks the merge and only the owner
+   can change the rule. This is the owner's call before the production run.
+2. **Role.** Taka is superuser in S and admin in T. Decision 2 keeps T's role, so the dry run flags
+   her; raising her to superuser in T keeps her the business owner for broadcasts and billing.
+
+### Goal 8: outlet brand and outlet sender
+
+An outlet may carry its own brand and its own sender. Anything an outlet does not set is inherited
+from its tenant at read time, never copied, so a tenant brand change reaches every outlet that has
+not customised it.
+
+- **Brand (auth-api owns it).** Kept in the outlet's `metadata.brand`: `name` (the trading name
+  shown to customers), `logo_url`, `colors` (the tenant's `brand_colors` shape: primary, secondary,
+  accent), `website`, `contact_email`, `contact_phone`. One resolver returns the effective brand for
+  (tenant, outlet). `auth.outlet.created` and `auth.outlet.updated` carry it, so services cache it
+  the way they cache the tenant brand.
+- **Sender policy.** `metadata.brand.sender` is `inherit` (default: a branch sends as its tenant)
+  or `own` (a sub-business: it sends only from its own number and address). An `own` outlet with no
+  sender of its own gets "not configured", the same rule WhatsApp already follows for tenants, so it
+  can never fall back to the parent's number or address.
+- **Domains and subdomains.** `tenant_domains` gains a nullable `outlet_id`. A hostname then resolves
+  to (tenant, outlet), and the public tenant lookup returns the outlet's effective brand with it.
+  The Nook's own domain stays The Nook's.
+- **notifications-api.** `provider_settings` gains a nullable `outlet_id`. Lookups go outlet, then
+  tenant, then platform; an `own` outlet stops at the outlet for WhatsApp and email. Message requests
+  and party notices carry an optional `outlet_id`; the email layout takes the outlet's logo, colours
+  and name. The merge handler moves S's templates and sender settings to T with `outlet_id` set to O,
+  so The Nook keeps its WhatsApp number and email sender.
+- **subscriptions-api.** One subscription on T. Credits (CRM, treasury, notifications, AI) are one
+  pool on T, and each usage row records the outlet, so T sees what each outlet used. Email domains
+  (`tenant_email_domains`) gain the outlet they belong to.
+- **marketflow-api.** The tenant's WhatsApp number becomes per outlet for an `own` outlet (the chat
+  widget, inbox and follow-ups use the outlet's number). Contacts merge by the existing person rules
+  and keep an outlet tag; a Business Profile location belongs to one outlet.
+- **Apps built for S (The Nook panel).** The merge re-points S's SSO client and API keys to T. The
+  Nook app then runs with `CODEVERTEX_TENANT=urban-loft` and a new `CODEVERTEX_OUTLET` (O's code),
+  and sends the outlet on every call to treasury, marketflow, notifications and subscriptions.
+
+### Scope of the first merge
+
+S subscribes to auth, marketflow, notifications, subscription and treasury only. The orchestrator
+waits only for the services S is subscribed to; the dry run lists every other service as "nothing
+to move" and they report done at once. The Nook's own app keeps its bookings, guests and books in
+its own database; only its platform records move.
+
+### Build order
+
+1. auth-api: `tenant_merges` state machine and the read-only dry run; outlet brand in
+   `metadata.brand`, its resolver and events; `outlet_id` on domains.
+2. subscriptions-api: merge handler (agreements and credits to T, S's trial closed), outlet on
+   usage rows and email domains.
+3. notifications-api: outlet scope on provider settings, outlet brand in the email layout, merge
+   handler.
+4. marketflow-api: per-outlet WhatsApp number for `own` outlets, contacts merge handler.
+5. treasury-api: merge handler (journals tagged O, S's API key re-pointed).
+6. the-nook: outlet setting and the outlet on every platform call.
+7. auth-ui: the merge wizard and the outlet brand editor.
+8. Production dry run; the owner confirms; the run.
