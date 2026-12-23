@@ -45,6 +45,7 @@ import (
 	"github.com/bengobox/auth-api/internal/ent/tenant"
 	"github.com/bengobox/auth-api/internal/ent/tenantdomain"
 	"github.com/bengobox/auth-api/internal/ent/tenantmembership"
+	"github.com/bengobox/auth-api/internal/ent/tenantmerge"
 	"github.com/bengobox/auth-api/internal/ent/usagemetric"
 	"github.com/bengobox/auth-api/internal/ent/user"
 	"github.com/bengobox/auth-api/internal/ent/useremail"
@@ -116,6 +117,8 @@ type Client struct {
 	TenantDomain *TenantDomainClient
 	// TenantMembership is the client for interacting with the TenantMembership builders.
 	TenantMembership *TenantMembershipClient
+	// TenantMerge is the client for interacting with the TenantMerge builders.
+	TenantMerge *TenantMergeClient
 	// UsageMetric is the client for interacting with the UsageMetric builders.
 	UsageMetric *UsageMetricClient
 	// User is the client for interacting with the User builders.
@@ -168,6 +171,7 @@ func (c *Client) init() {
 	c.Tenant = NewTenantClient(c.config)
 	c.TenantDomain = NewTenantDomainClient(c.config)
 	c.TenantMembership = NewTenantMembershipClient(c.config)
+	c.TenantMerge = NewTenantMergeClient(c.config)
 	c.UsageMetric = NewUsageMetricClient(c.config)
 	c.User = NewUserClient(c.config)
 	c.UserEmail = NewUserEmailClient(c.config)
@@ -295,6 +299,7 @@ func (c *Client) Tx(ctx context.Context) (*Tx, error) {
 		Tenant:                  NewTenantClient(cfg),
 		TenantDomain:            NewTenantDomainClient(cfg),
 		TenantMembership:        NewTenantMembershipClient(cfg),
+		TenantMerge:             NewTenantMergeClient(cfg),
 		UsageMetric:             NewUsageMetricClient(cfg),
 		User:                    NewUserClient(cfg),
 		UserEmail:               NewUserEmailClient(cfg),
@@ -349,6 +354,7 @@ func (c *Client) BeginTx(ctx context.Context, opts *sql.TxOptions) (*Tx, error) 
 		Tenant:                  NewTenantClient(cfg),
 		TenantDomain:            NewTenantDomainClient(cfg),
 		TenantMembership:        NewTenantMembershipClient(cfg),
+		TenantMerge:             NewTenantMergeClient(cfg),
 		UsageMetric:             NewUsageMetricClient(cfg),
 		User:                    NewUserClient(cfg),
 		UserEmail:               NewUserEmailClient(cfg),
@@ -391,7 +397,7 @@ func (c *Client) Use(hooks ...Hook) {
 		c.Outlet, c.PasswordPolicy, c.PasswordResetToken, c.Permission,
 		c.PortalShortLink, c.ReferralLink, c.ResellerApplication, c.Role,
 		c.RolePermission, c.Session, c.Tenant, c.TenantDomain, c.TenantMembership,
-		c.UsageMetric, c.User, c.UserEmail, c.UserIdentity, c.UserPhone,
+		c.TenantMerge, c.UsageMetric, c.User, c.UserEmail, c.UserIdentity, c.UserPhone,
 		c.WebAuthnCredential,
 	} {
 		n.Use(hooks...)
@@ -409,7 +415,7 @@ func (c *Client) Intercept(interceptors ...Interceptor) {
 		c.Outlet, c.PasswordPolicy, c.PasswordResetToken, c.Permission,
 		c.PortalShortLink, c.ReferralLink, c.ResellerApplication, c.Role,
 		c.RolePermission, c.Session, c.Tenant, c.TenantDomain, c.TenantMembership,
-		c.UsageMetric, c.User, c.UserEmail, c.UserIdentity, c.UserPhone,
+		c.TenantMerge, c.UsageMetric, c.User, c.UserEmail, c.UserIdentity, c.UserPhone,
 		c.WebAuthnCredential,
 	} {
 		n.Intercept(interceptors...)
@@ -477,6 +483,8 @@ func (c *Client) Mutate(ctx context.Context, m Mutation) (Value, error) {
 		return c.TenantDomain.mutate(ctx, m)
 	case *TenantMembershipMutation:
 		return c.TenantMembership.mutate(ctx, m)
+	case *TenantMergeMutation:
+		return c.TenantMerge.mutate(ctx, m)
 	case *UsageMetricMutation:
 		return c.UsageMetric.mutate(ctx, m)
 	case *UserMutation:
@@ -4527,6 +4535,139 @@ func (c *TenantMembershipClient) mutate(ctx context.Context, m *TenantMembership
 	}
 }
 
+// TenantMergeClient is a client for the TenantMerge schema.
+type TenantMergeClient struct {
+	config
+}
+
+// NewTenantMergeClient returns a client for the TenantMerge from the given config.
+func NewTenantMergeClient(c config) *TenantMergeClient {
+	return &TenantMergeClient{config: c}
+}
+
+// Use adds a list of mutation hooks to the hooks stack.
+// A call to `Use(f, g, h)` equals to `tenantmerge.Hooks(f(g(h())))`.
+func (c *TenantMergeClient) Use(hooks ...Hook) {
+	c.hooks.TenantMerge = append(c.hooks.TenantMerge, hooks...)
+}
+
+// Intercept adds a list of query interceptors to the interceptors stack.
+// A call to `Intercept(f, g, h)` equals to `tenantmerge.Intercept(f(g(h())))`.
+func (c *TenantMergeClient) Intercept(interceptors ...Interceptor) {
+	c.inters.TenantMerge = append(c.inters.TenantMerge, interceptors...)
+}
+
+// Create returns a builder for creating a TenantMerge entity.
+func (c *TenantMergeClient) Create() *TenantMergeCreate {
+	mutation := newTenantMergeMutation(c.config, OpCreate)
+	return &TenantMergeCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// CreateBulk returns a builder for creating a bulk of TenantMerge entities.
+func (c *TenantMergeClient) CreateBulk(builders ...*TenantMergeCreate) *TenantMergeCreateBulk {
+	return &TenantMergeCreateBulk{config: c.config, builders: builders}
+}
+
+// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
+// a builder and applies setFunc on it.
+func (c *TenantMergeClient) MapCreateBulk(slice any, setFunc func(*TenantMergeCreate, int)) *TenantMergeCreateBulk {
+	rv := reflect.ValueOf(slice)
+	if rv.Kind() != reflect.Slice {
+		return &TenantMergeCreateBulk{err: fmt.Errorf("calling to TenantMergeClient.MapCreateBulk with wrong type %T, need slice", slice)}
+	}
+	builders := make([]*TenantMergeCreate, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		builders[i] = c.Create()
+		setFunc(builders[i], i)
+	}
+	return &TenantMergeCreateBulk{config: c.config, builders: builders}
+}
+
+// Update returns an update builder for TenantMerge.
+func (c *TenantMergeClient) Update() *TenantMergeUpdate {
+	mutation := newTenantMergeMutation(c.config, OpUpdate)
+	return &TenantMergeUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOne returns an update builder for the given entity.
+func (c *TenantMergeClient) UpdateOne(_m *TenantMerge) *TenantMergeUpdateOne {
+	mutation := newTenantMergeMutation(c.config, OpUpdateOne, withTenantMerge(_m))
+	return &TenantMergeUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOneID returns an update builder for the given id.
+func (c *TenantMergeClient) UpdateOneID(id uuid.UUID) *TenantMergeUpdateOne {
+	mutation := newTenantMergeMutation(c.config, OpUpdateOne, withTenantMergeID(id))
+	return &TenantMergeUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// Delete returns a delete builder for TenantMerge.
+func (c *TenantMergeClient) Delete() *TenantMergeDelete {
+	mutation := newTenantMergeMutation(c.config, OpDelete)
+	return &TenantMergeDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// DeleteOne returns a builder for deleting the given entity.
+func (c *TenantMergeClient) DeleteOne(_m *TenantMerge) *TenantMergeDeleteOne {
+	return c.DeleteOneID(_m.ID)
+}
+
+// DeleteOneID returns a builder for deleting the given entity by its id.
+func (c *TenantMergeClient) DeleteOneID(id uuid.UUID) *TenantMergeDeleteOne {
+	builder := c.Delete().Where(tenantmerge.ID(id))
+	builder.mutation.id = &id
+	builder.mutation.op = OpDeleteOne
+	return &TenantMergeDeleteOne{builder}
+}
+
+// Query returns a query builder for TenantMerge.
+func (c *TenantMergeClient) Query() *TenantMergeQuery {
+	return &TenantMergeQuery{
+		config: c.config,
+		ctx:    &QueryContext{Type: TypeTenantMerge},
+		inters: c.Interceptors(),
+	}
+}
+
+// Get returns a TenantMerge entity by its id.
+func (c *TenantMergeClient) Get(ctx context.Context, id uuid.UUID) (*TenantMerge, error) {
+	return c.Query().Where(tenantmerge.ID(id)).Only(ctx)
+}
+
+// GetX is like Get, but panics if an error occurs.
+func (c *TenantMergeClient) GetX(ctx context.Context, id uuid.UUID) *TenantMerge {
+	obj, err := c.Get(ctx, id)
+	if err != nil {
+		panic(err)
+	}
+	return obj
+}
+
+// Hooks returns the client hooks.
+func (c *TenantMergeClient) Hooks() []Hook {
+	return c.hooks.TenantMerge
+}
+
+// Interceptors returns the client interceptors.
+func (c *TenantMergeClient) Interceptors() []Interceptor {
+	return c.inters.TenantMerge
+}
+
+func (c *TenantMergeClient) mutate(ctx context.Context, m *TenantMergeMutation) (Value, error) {
+	switch m.Op() {
+	case OpCreate:
+		return (&TenantMergeCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdate:
+		return (&TenantMergeUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdateOne:
+		return (&TenantMergeUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpDelete, OpDeleteOne:
+		return (&TenantMergeDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
+	default:
+		return nil, fmt.Errorf("ent: unknown TenantMerge mutation op: %q", m.Op())
+	}
+}
+
 // UsageMetricClient is a client for the UsageMetric schema.
 type UsageMetricClient struct {
 	config
@@ -5557,8 +5698,9 @@ type (
 		LegalDocument, LoginAttempt, MFABackupCode, MFASettings, MFATOTPSecret,
 		OAuthClient, OutboxEvent, Outlet, PasswordPolicy, PasswordResetToken,
 		Permission, PortalShortLink, ReferralLink, ResellerApplication, Role,
-		RolePermission, Session, Tenant, TenantDomain, TenantMembership, UsageMetric,
-		User, UserEmail, UserIdentity, UserPhone, WebAuthnCredential []ent.Hook
+		RolePermission, Session, Tenant, TenantDomain, TenantMembership, TenantMerge,
+		UsageMetric, User, UserEmail, UserIdentity, UserPhone,
+		WebAuthnCredential []ent.Hook
 	}
 	inters struct {
 		App, AuditLog, AuthorizationCode, ConsentSession, EquityHolderApplication,
@@ -5566,7 +5708,8 @@ type (
 		LegalDocument, LoginAttempt, MFABackupCode, MFASettings, MFATOTPSecret,
 		OAuthClient, OutboxEvent, Outlet, PasswordPolicy, PasswordResetToken,
 		Permission, PortalShortLink, ReferralLink, ResellerApplication, Role,
-		RolePermission, Session, Tenant, TenantDomain, TenantMembership, UsageMetric,
-		User, UserEmail, UserIdentity, UserPhone, WebAuthnCredential []ent.Interceptor
+		RolePermission, Session, Tenant, TenantDomain, TenantMembership, TenantMerge,
+		UsageMetric, User, UserEmail, UserIdentity, UserPhone,
+		WebAuthnCredential []ent.Interceptor
 	}
 )

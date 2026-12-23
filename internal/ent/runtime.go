@@ -35,6 +35,7 @@ import (
 	"github.com/bengobox/auth-api/internal/ent/tenant"
 	"github.com/bengobox/auth-api/internal/ent/tenantdomain"
 	"github.com/bengobox/auth-api/internal/ent/tenantmembership"
+	"github.com/bengobox/auth-api/internal/ent/tenantmerge"
 	"github.com/bengobox/auth-api/internal/ent/usagemetric"
 	"github.com/bengobox/auth-api/internal/ent/user"
 	"github.com/bengobox/auth-api/internal/ent/useremail"
@@ -856,6 +857,26 @@ func init() {
 	tenantmembershipDescID := tenantmembershipFields[0].Descriptor()
 	// tenantmembership.DefaultID holds the default value on creation for the id field.
 	tenantmembership.DefaultID = tenantmembershipDescID.Default.(func() uuid.UUID)
+	tenantmergeFields := schema.TenantMerge{}.Fields()
+	_ = tenantmergeFields
+	// tenantmergeDescStatus is the schema descriptor for status field.
+	tenantmergeDescStatus := tenantmergeFields[3].Descriptor()
+	// tenantmerge.DefaultStatus holds the default value on creation for the status field.
+	tenantmerge.DefaultStatus = tenantmergeDescStatus.Default.(string)
+	// tenantmergeDescCreatedAt is the schema descriptor for created_at field.
+	tenantmergeDescCreatedAt := tenantmergeFields[10].Descriptor()
+	// tenantmerge.DefaultCreatedAt holds the default value on creation for the created_at field.
+	tenantmerge.DefaultCreatedAt = tenantmergeDescCreatedAt.Default.(func() time.Time)
+	// tenantmergeDescUpdatedAt is the schema descriptor for updated_at field.
+	tenantmergeDescUpdatedAt := tenantmergeFields[11].Descriptor()
+	// tenantmerge.DefaultUpdatedAt holds the default value on creation for the updated_at field.
+	tenantmerge.DefaultUpdatedAt = tenantmergeDescUpdatedAt.Default.(func() time.Time)
+	// tenantmerge.UpdateDefaultUpdatedAt holds the default value on update for the updated_at field.
+	tenantmerge.UpdateDefaultUpdatedAt = tenantmergeDescUpdatedAt.UpdateDefault.(func() time.Time)
+	// tenantmergeDescID is the schema descriptor for id field.
+	tenantmergeDescID := tenantmergeFields[0].Descriptor()
+	// tenantmerge.DefaultID holds the default value on creation for the id field.
+	tenantmerge.DefaultID = tenantmergeDescID.Default.(func() uuid.UUID)
 	usagemetricFields := schema.UsageMetric{}.Fields()
 	_ = usagemetricFields
 	// usagemetricDescActiveUsers is the schema descriptor for active_users field.

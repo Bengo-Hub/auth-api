@@ -93,6 +93,9 @@ type TenantDomain func(*sql.Selector)
 // TenantMembership is the predicate function for tenantmembership builders.
 type TenantMembership func(*sql.Selector)
 
+// TenantMerge is the predicate function for tenantmerge builders.
+type TenantMerge func(*sql.Selector)
+
 // UsageMetric is the predicate function for usagemetric builders.
 type UsageMetric func(*sql.Selector)
 

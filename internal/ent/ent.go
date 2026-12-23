@@ -41,6 +41,7 @@ import (
 	"github.com/bengobox/auth-api/internal/ent/tenant"
 	"github.com/bengobox/auth-api/internal/ent/tenantdomain"
 	"github.com/bengobox/auth-api/internal/ent/tenantmembership"
+	"github.com/bengobox/auth-api/internal/ent/tenantmerge"
 	"github.com/bengobox/auth-api/internal/ent/usagemetric"
 	"github.com/bengobox/auth-api/internal/ent/user"
 	"github.com/bengobox/auth-api/internal/ent/useremail"
@@ -136,6 +137,7 @@ func checkColumn(t, c string) error {
 			tenant.Table:                  tenant.ValidColumn,
 			tenantdomain.Table:            tenantdomain.ValidColumn,
 			tenantmembership.Table:        tenantmembership.ValidColumn,
+			tenantmerge.Table:             tenantmerge.ValidColumn,
 			usagemetric.Table:             usagemetric.ValidColumn,
 			user.Table:                    user.ValidColumn,
 			useremail.Table:               useremail.ValidColumn,

@@ -41,12 +41,14 @@ import (
 	"github.com/bengobox/auth-api/internal/ent/tenant"
 	"github.com/bengobox/auth-api/internal/ent/tenantdomain"
 	"github.com/bengobox/auth-api/internal/ent/tenantmembership"
+	"github.com/bengobox/auth-api/internal/ent/tenantmerge"
 	"github.com/bengobox/auth-api/internal/ent/usagemetric"
 	"github.com/bengobox/auth-api/internal/ent/user"
 	"github.com/bengobox/auth-api/internal/ent/useremail"
 	"github.com/bengobox/auth-api/internal/ent/useridentity"
 	"github.com/bengobox/auth-api/internal/ent/userphone"
 	"github.com/bengobox/auth-api/internal/ent/webauthncredential"
+	"github.com/bengobox/auth-api/internal/modules/tenantmerge/mergestate"
 	"github.com/google/uuid"
 )
 
@@ -88,6 +90,7 @@ const (
 	TypeTenant                  = "Tenant"
 	TypeTenantDomain            = "TenantDomain"
 	TypeTenantMembership        = "TenantMembership"
+	TypeTenantMerge             = "TenantMerge"
 	TypeUsageMetric             = "UsageMetric"
 	TypeUser                    = "User"
 	TypeUserEmail               = "UserEmail"
@@ -27574,6 +27577,1066 @@ func (m *TenantMembershipMutation) ResetEdge(name string) error {
 		return nil
 	}
 	return fmt.Errorf("unknown TenantMembership edge %s", name)
+}
+
+// TenantMergeMutation represents an operation that mutates the TenantMerge nodes in the graph.
+type TenantMergeMutation struct {
+	config
+	op               Op
+	typ              string
+	id               *uuid.UUID
+	source_tenant_id *uuid.UUID
+	target_tenant_id *uuid.UUID
+	status           *string
+	services         *[]string
+	appendservices   []string
+	outlet_map       *map[string]string
+	report           *map[string]interface{}
+	steps            *map[string]mergestate.StepState
+	requested_by     *string
+	last_error       *string
+	created_at       *time.Time
+	updated_at       *time.Time
+	completed_at     *time.Time
+	clearedFields    map[string]struct{}
+	done             bool
+	oldValue         func(context.Context) (*TenantMerge, error)
+	predicates       []predicate.TenantMerge
+}
+
+var _ ent.Mutation = (*TenantMergeMutation)(nil)
+
+// tenantmergeOption allows management of the mutation configuration using functional options.
+type tenantmergeOption func(*TenantMergeMutation)
+
+// newTenantMergeMutation creates new mutation for the TenantMerge entity.
+func newTenantMergeMutation(c config, op Op, opts ...tenantmergeOption) *TenantMergeMutation {
+	m := &TenantMergeMutation{
+		config:        c,
+		op:            op,
+		typ:           TypeTenantMerge,
+		clearedFields: make(map[string]struct{}),
+	}
+	for _, opt := range opts {
+		opt(m)
+	}
+	return m
+}
+
+// withTenantMergeID sets the ID field of the mutation.
+func withTenantMergeID(id uuid.UUID) tenantmergeOption {
+	return func(m *TenantMergeMutation) {
+		var (
+			err   error
+			once  sync.Once
+			value *TenantMerge
+		)
+		m.oldValue = func(ctx context.Context) (*TenantMerge, error) {
+			once.Do(func() {
+				if m.done {
+					err = errors.New("querying old values post mutation is not allowed")
+				} else {
+					value, err = m.Client().TenantMerge.Get(ctx, id)
+				}
+			})
+			return value, err
+		}
+		m.id = &id
+	}
+}
+
+// withTenantMerge sets the old TenantMerge of the mutation.
+func withTenantMerge(node *TenantMerge) tenantmergeOption {
+	return func(m *TenantMergeMutation) {
+		m.oldValue = func(context.Context) (*TenantMerge, error) {
+			return node, nil
+		}
+		m.id = &node.ID
+	}
+}
+
+// Client returns a new `ent.Client` from the mutation. If the mutation was
+// executed in a transaction (ent.Tx), a transactional client is returned.
+func (m TenantMergeMutation) Client() *Client {
+	client := &Client{config: m.config}
+	client.init()
+	return client
+}
+
+// Tx returns an `ent.Tx` for mutations that were executed in transactions;
+// it returns an error otherwise.
+func (m TenantMergeMutation) Tx() (*Tx, error) {
+	if _, ok := m.driver.(*txDriver); !ok {
+		return nil, errors.New("ent: mutation is not running in a transaction")
+	}
+	tx := &Tx{config: m.config}
+	tx.init()
+	return tx, nil
+}
+
+// SetID sets the value of the id field. Note that this
+// operation is only accepted on creation of TenantMerge entities.
+func (m *TenantMergeMutation) SetID(id uuid.UUID) {
+	m.id = &id
+}
+
+// ID returns the ID value in the mutation. Note that the ID is only available
+// if it was provided to the builder or after it was returned from the database.
+func (m *TenantMergeMutation) ID() (id uuid.UUID, exists bool) {
+	if m.id == nil {
+		return
+	}
+	return *m.id, true
+}
+
+// IDs queries the database and returns the entity ids that match the mutation's predicate.
+// That means, if the mutation is applied within a transaction with an isolation level such
+// as sql.LevelSerializable, the returned ids match the ids of the rows that will be updated
+// or updated by the mutation.
+func (m *TenantMergeMutation) IDs(ctx context.Context) ([]uuid.UUID, error) {
+	switch {
+	case m.op.Is(OpUpdateOne | OpDeleteOne):
+		id, exists := m.ID()
+		if exists {
+			return []uuid.UUID{id}, nil
+		}
+		fallthrough
+	case m.op.Is(OpUpdate | OpDelete):
+		return m.Client().TenantMerge.Query().Where(m.predicates...).IDs(ctx)
+	default:
+		return nil, fmt.Errorf("IDs is not allowed on %s operations", m.op)
+	}
+}
+
+// SetSourceTenantID sets the "source_tenant_id" field.
+func (m *TenantMergeMutation) SetSourceTenantID(u uuid.UUID) {
+	m.source_tenant_id = &u
+}
+
+// SourceTenantID returns the value of the "source_tenant_id" field in the mutation.
+func (m *TenantMergeMutation) SourceTenantID() (r uuid.UUID, exists bool) {
+	v := m.source_tenant_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldSourceTenantID returns the old "source_tenant_id" field's value of the TenantMerge entity.
+// If the TenantMerge object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *TenantMergeMutation) OldSourceTenantID(ctx context.Context) (v uuid.UUID, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldSourceTenantID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldSourceTenantID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldSourceTenantID: %w", err)
+	}
+	return oldValue.SourceTenantID, nil
+}
+
+// ResetSourceTenantID resets all changes to the "source_tenant_id" field.
+func (m *TenantMergeMutation) ResetSourceTenantID() {
+	m.source_tenant_id = nil
+}
+
+// SetTargetTenantID sets the "target_tenant_id" field.
+func (m *TenantMergeMutation) SetTargetTenantID(u uuid.UUID) {
+	m.target_tenant_id = &u
+}
+
+// TargetTenantID returns the value of the "target_tenant_id" field in the mutation.
+func (m *TenantMergeMutation) TargetTenantID() (r uuid.UUID, exists bool) {
+	v := m.target_tenant_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldTargetTenantID returns the old "target_tenant_id" field's value of the TenantMerge entity.
+// If the TenantMerge object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *TenantMergeMutation) OldTargetTenantID(ctx context.Context) (v uuid.UUID, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldTargetTenantID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldTargetTenantID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldTargetTenantID: %w", err)
+	}
+	return oldValue.TargetTenantID, nil
+}
+
+// ResetTargetTenantID resets all changes to the "target_tenant_id" field.
+func (m *TenantMergeMutation) ResetTargetTenantID() {
+	m.target_tenant_id = nil
+}
+
+// SetStatus sets the "status" field.
+func (m *TenantMergeMutation) SetStatus(s string) {
+	m.status = &s
+}
+
+// Status returns the value of the "status" field in the mutation.
+func (m *TenantMergeMutation) Status() (r string, exists bool) {
+	v := m.status
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldStatus returns the old "status" field's value of the TenantMerge entity.
+// If the TenantMerge object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *TenantMergeMutation) OldStatus(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldStatus is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldStatus requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldStatus: %w", err)
+	}
+	return oldValue.Status, nil
+}
+
+// ResetStatus resets all changes to the "status" field.
+func (m *TenantMergeMutation) ResetStatus() {
+	m.status = nil
+}
+
+// SetServices sets the "services" field.
+func (m *TenantMergeMutation) SetServices(s []string) {
+	m.services = &s
+	m.appendservices = nil
+}
+
+// Services returns the value of the "services" field in the mutation.
+func (m *TenantMergeMutation) Services() (r []string, exists bool) {
+	v := m.services
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldServices returns the old "services" field's value of the TenantMerge entity.
+// If the TenantMerge object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *TenantMergeMutation) OldServices(ctx context.Context) (v []string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldServices is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldServices requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldServices: %w", err)
+	}
+	return oldValue.Services, nil
+}
+
+// AppendServices adds s to the "services" field.
+func (m *TenantMergeMutation) AppendServices(s []string) {
+	m.appendservices = append(m.appendservices, s...)
+}
+
+// AppendedServices returns the list of values that were appended to the "services" field in this mutation.
+func (m *TenantMergeMutation) AppendedServices() ([]string, bool) {
+	if len(m.appendservices) == 0 {
+		return nil, false
+	}
+	return m.appendservices, true
+}
+
+// ClearServices clears the value of the "services" field.
+func (m *TenantMergeMutation) ClearServices() {
+	m.services = nil
+	m.appendservices = nil
+	m.clearedFields[tenantmerge.FieldServices] = struct{}{}
+}
+
+// ServicesCleared returns if the "services" field was cleared in this mutation.
+func (m *TenantMergeMutation) ServicesCleared() bool {
+	_, ok := m.clearedFields[tenantmerge.FieldServices]
+	return ok
+}
+
+// ResetServices resets all changes to the "services" field.
+func (m *TenantMergeMutation) ResetServices() {
+	m.services = nil
+	m.appendservices = nil
+	delete(m.clearedFields, tenantmerge.FieldServices)
+}
+
+// SetOutletMap sets the "outlet_map" field.
+func (m *TenantMergeMutation) SetOutletMap(value map[string]string) {
+	m.outlet_map = &value
+}
+
+// OutletMap returns the value of the "outlet_map" field in the mutation.
+func (m *TenantMergeMutation) OutletMap() (r map[string]string, exists bool) {
+	v := m.outlet_map
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldOutletMap returns the old "outlet_map" field's value of the TenantMerge entity.
+// If the TenantMerge object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *TenantMergeMutation) OldOutletMap(ctx context.Context) (v map[string]string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldOutletMap is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldOutletMap requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldOutletMap: %w", err)
+	}
+	return oldValue.OutletMap, nil
+}
+
+// ClearOutletMap clears the value of the "outlet_map" field.
+func (m *TenantMergeMutation) ClearOutletMap() {
+	m.outlet_map = nil
+	m.clearedFields[tenantmerge.FieldOutletMap] = struct{}{}
+}
+
+// OutletMapCleared returns if the "outlet_map" field was cleared in this mutation.
+func (m *TenantMergeMutation) OutletMapCleared() bool {
+	_, ok := m.clearedFields[tenantmerge.FieldOutletMap]
+	return ok
+}
+
+// ResetOutletMap resets all changes to the "outlet_map" field.
+func (m *TenantMergeMutation) ResetOutletMap() {
+	m.outlet_map = nil
+	delete(m.clearedFields, tenantmerge.FieldOutletMap)
+}
+
+// SetReport sets the "report" field.
+func (m *TenantMergeMutation) SetReport(value map[string]interface{}) {
+	m.report = &value
+}
+
+// Report returns the value of the "report" field in the mutation.
+func (m *TenantMergeMutation) Report() (r map[string]interface{}, exists bool) {
+	v := m.report
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldReport returns the old "report" field's value of the TenantMerge entity.
+// If the TenantMerge object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *TenantMergeMutation) OldReport(ctx context.Context) (v map[string]interface{}, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldReport is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldReport requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldReport: %w", err)
+	}
+	return oldValue.Report, nil
+}
+
+// ClearReport clears the value of the "report" field.
+func (m *TenantMergeMutation) ClearReport() {
+	m.report = nil
+	m.clearedFields[tenantmerge.FieldReport] = struct{}{}
+}
+
+// ReportCleared returns if the "report" field was cleared in this mutation.
+func (m *TenantMergeMutation) ReportCleared() bool {
+	_, ok := m.clearedFields[tenantmerge.FieldReport]
+	return ok
+}
+
+// ResetReport resets all changes to the "report" field.
+func (m *TenantMergeMutation) ResetReport() {
+	m.report = nil
+	delete(m.clearedFields, tenantmerge.FieldReport)
+}
+
+// SetSteps sets the "steps" field.
+func (m *TenantMergeMutation) SetSteps(ms map[string]mergestate.StepState) {
+	m.steps = &ms
+}
+
+// Steps returns the value of the "steps" field in the mutation.
+func (m *TenantMergeMutation) Steps() (r map[string]mergestate.StepState, exists bool) {
+	v := m.steps
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldSteps returns the old "steps" field's value of the TenantMerge entity.
+// If the TenantMerge object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *TenantMergeMutation) OldSteps(ctx context.Context) (v map[string]mergestate.StepState, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldSteps is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldSteps requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldSteps: %w", err)
+	}
+	return oldValue.Steps, nil
+}
+
+// ClearSteps clears the value of the "steps" field.
+func (m *TenantMergeMutation) ClearSteps() {
+	m.steps = nil
+	m.clearedFields[tenantmerge.FieldSteps] = struct{}{}
+}
+
+// StepsCleared returns if the "steps" field was cleared in this mutation.
+func (m *TenantMergeMutation) StepsCleared() bool {
+	_, ok := m.clearedFields[tenantmerge.FieldSteps]
+	return ok
+}
+
+// ResetSteps resets all changes to the "steps" field.
+func (m *TenantMergeMutation) ResetSteps() {
+	m.steps = nil
+	delete(m.clearedFields, tenantmerge.FieldSteps)
+}
+
+// SetRequestedBy sets the "requested_by" field.
+func (m *TenantMergeMutation) SetRequestedBy(s string) {
+	m.requested_by = &s
+}
+
+// RequestedBy returns the value of the "requested_by" field in the mutation.
+func (m *TenantMergeMutation) RequestedBy() (r string, exists bool) {
+	v := m.requested_by
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldRequestedBy returns the old "requested_by" field's value of the TenantMerge entity.
+// If the TenantMerge object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *TenantMergeMutation) OldRequestedBy(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldRequestedBy is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldRequestedBy requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldRequestedBy: %w", err)
+	}
+	return oldValue.RequestedBy, nil
+}
+
+// ResetRequestedBy resets all changes to the "requested_by" field.
+func (m *TenantMergeMutation) ResetRequestedBy() {
+	m.requested_by = nil
+}
+
+// SetLastError sets the "last_error" field.
+func (m *TenantMergeMutation) SetLastError(s string) {
+	m.last_error = &s
+}
+
+// LastError returns the value of the "last_error" field in the mutation.
+func (m *TenantMergeMutation) LastError() (r string, exists bool) {
+	v := m.last_error
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldLastError returns the old "last_error" field's value of the TenantMerge entity.
+// If the TenantMerge object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *TenantMergeMutation) OldLastError(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldLastError is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldLastError requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldLastError: %w", err)
+	}
+	return oldValue.LastError, nil
+}
+
+// ClearLastError clears the value of the "last_error" field.
+func (m *TenantMergeMutation) ClearLastError() {
+	m.last_error = nil
+	m.clearedFields[tenantmerge.FieldLastError] = struct{}{}
+}
+
+// LastErrorCleared returns if the "last_error" field was cleared in this mutation.
+func (m *TenantMergeMutation) LastErrorCleared() bool {
+	_, ok := m.clearedFields[tenantmerge.FieldLastError]
+	return ok
+}
+
+// ResetLastError resets all changes to the "last_error" field.
+func (m *TenantMergeMutation) ResetLastError() {
+	m.last_error = nil
+	delete(m.clearedFields, tenantmerge.FieldLastError)
+}
+
+// SetCreatedAt sets the "created_at" field.
+func (m *TenantMergeMutation) SetCreatedAt(t time.Time) {
+	m.created_at = &t
+}
+
+// CreatedAt returns the value of the "created_at" field in the mutation.
+func (m *TenantMergeMutation) CreatedAt() (r time.Time, exists bool) {
+	v := m.created_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldCreatedAt returns the old "created_at" field's value of the TenantMerge entity.
+// If the TenantMerge object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *TenantMergeMutation) OldCreatedAt(ctx context.Context) (v time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldCreatedAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldCreatedAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldCreatedAt: %w", err)
+	}
+	return oldValue.CreatedAt, nil
+}
+
+// ResetCreatedAt resets all changes to the "created_at" field.
+func (m *TenantMergeMutation) ResetCreatedAt() {
+	m.created_at = nil
+}
+
+// SetUpdatedAt sets the "updated_at" field.
+func (m *TenantMergeMutation) SetUpdatedAt(t time.Time) {
+	m.updated_at = &t
+}
+
+// UpdatedAt returns the value of the "updated_at" field in the mutation.
+func (m *TenantMergeMutation) UpdatedAt() (r time.Time, exists bool) {
+	v := m.updated_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldUpdatedAt returns the old "updated_at" field's value of the TenantMerge entity.
+// If the TenantMerge object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *TenantMergeMutation) OldUpdatedAt(ctx context.Context) (v time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldUpdatedAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldUpdatedAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldUpdatedAt: %w", err)
+	}
+	return oldValue.UpdatedAt, nil
+}
+
+// ResetUpdatedAt resets all changes to the "updated_at" field.
+func (m *TenantMergeMutation) ResetUpdatedAt() {
+	m.updated_at = nil
+}
+
+// SetCompletedAt sets the "completed_at" field.
+func (m *TenantMergeMutation) SetCompletedAt(t time.Time) {
+	m.completed_at = &t
+}
+
+// CompletedAt returns the value of the "completed_at" field in the mutation.
+func (m *TenantMergeMutation) CompletedAt() (r time.Time, exists bool) {
+	v := m.completed_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldCompletedAt returns the old "completed_at" field's value of the TenantMerge entity.
+// If the TenantMerge object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *TenantMergeMutation) OldCompletedAt(ctx context.Context) (v *time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldCompletedAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldCompletedAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldCompletedAt: %w", err)
+	}
+	return oldValue.CompletedAt, nil
+}
+
+// ClearCompletedAt clears the value of the "completed_at" field.
+func (m *TenantMergeMutation) ClearCompletedAt() {
+	m.completed_at = nil
+	m.clearedFields[tenantmerge.FieldCompletedAt] = struct{}{}
+}
+
+// CompletedAtCleared returns if the "completed_at" field was cleared in this mutation.
+func (m *TenantMergeMutation) CompletedAtCleared() bool {
+	_, ok := m.clearedFields[tenantmerge.FieldCompletedAt]
+	return ok
+}
+
+// ResetCompletedAt resets all changes to the "completed_at" field.
+func (m *TenantMergeMutation) ResetCompletedAt() {
+	m.completed_at = nil
+	delete(m.clearedFields, tenantmerge.FieldCompletedAt)
+}
+
+// Where appends a list predicates to the TenantMergeMutation builder.
+func (m *TenantMergeMutation) Where(ps ...predicate.TenantMerge) {
+	m.predicates = append(m.predicates, ps...)
+}
+
+// WhereP appends storage-level predicates to the TenantMergeMutation builder. Using this method,
+// users can use type-assertion to append predicates that do not depend on any generated package.
+func (m *TenantMergeMutation) WhereP(ps ...func(*sql.Selector)) {
+	p := make([]predicate.TenantMerge, len(ps))
+	for i := range ps {
+		p[i] = ps[i]
+	}
+	m.Where(p...)
+}
+
+// Op returns the operation name.
+func (m *TenantMergeMutation) Op() Op {
+	return m.op
+}
+
+// SetOp allows setting the mutation operation.
+func (m *TenantMergeMutation) SetOp(op Op) {
+	m.op = op
+}
+
+// Type returns the node type of this mutation (TenantMerge).
+func (m *TenantMergeMutation) Type() string {
+	return m.typ
+}
+
+// Fields returns all fields that were changed during this mutation. Note that in
+// order to get all numeric fields that were incremented/decremented, call
+// AddedFields().
+func (m *TenantMergeMutation) Fields() []string {
+	fields := make([]string, 0, 12)
+	if m.source_tenant_id != nil {
+		fields = append(fields, tenantmerge.FieldSourceTenantID)
+	}
+	if m.target_tenant_id != nil {
+		fields = append(fields, tenantmerge.FieldTargetTenantID)
+	}
+	if m.status != nil {
+		fields = append(fields, tenantmerge.FieldStatus)
+	}
+	if m.services != nil {
+		fields = append(fields, tenantmerge.FieldServices)
+	}
+	if m.outlet_map != nil {
+		fields = append(fields, tenantmerge.FieldOutletMap)
+	}
+	if m.report != nil {
+		fields = append(fields, tenantmerge.FieldReport)
+	}
+	if m.steps != nil {
+		fields = append(fields, tenantmerge.FieldSteps)
+	}
+	if m.requested_by != nil {
+		fields = append(fields, tenantmerge.FieldRequestedBy)
+	}
+	if m.last_error != nil {
+		fields = append(fields, tenantmerge.FieldLastError)
+	}
+	if m.created_at != nil {
+		fields = append(fields, tenantmerge.FieldCreatedAt)
+	}
+	if m.updated_at != nil {
+		fields = append(fields, tenantmerge.FieldUpdatedAt)
+	}
+	if m.completed_at != nil {
+		fields = append(fields, tenantmerge.FieldCompletedAt)
+	}
+	return fields
+}
+
+// Field returns the value of a field with the given name. The second boolean
+// return value indicates that this field was not set, or was not defined in the
+// schema.
+func (m *TenantMergeMutation) Field(name string) (ent.Value, bool) {
+	switch name {
+	case tenantmerge.FieldSourceTenantID:
+		return m.SourceTenantID()
+	case tenantmerge.FieldTargetTenantID:
+		return m.TargetTenantID()
+	case tenantmerge.FieldStatus:
+		return m.Status()
+	case tenantmerge.FieldServices:
+		return m.Services()
+	case tenantmerge.FieldOutletMap:
+		return m.OutletMap()
+	case tenantmerge.FieldReport:
+		return m.Report()
+	case tenantmerge.FieldSteps:
+		return m.Steps()
+	case tenantmerge.FieldRequestedBy:
+		return m.RequestedBy()
+	case tenantmerge.FieldLastError:
+		return m.LastError()
+	case tenantmerge.FieldCreatedAt:
+		return m.CreatedAt()
+	case tenantmerge.FieldUpdatedAt:
+		return m.UpdatedAt()
+	case tenantmerge.FieldCompletedAt:
+		return m.CompletedAt()
+	}
+	return nil, false
+}
+
+// OldField returns the old value of the field from the database. An error is
+// returned if the mutation operation is not UpdateOne, or the query to the
+// database failed.
+func (m *TenantMergeMutation) OldField(ctx context.Context, name string) (ent.Value, error) {
+	switch name {
+	case tenantmerge.FieldSourceTenantID:
+		return m.OldSourceTenantID(ctx)
+	case tenantmerge.FieldTargetTenantID:
+		return m.OldTargetTenantID(ctx)
+	case tenantmerge.FieldStatus:
+		return m.OldStatus(ctx)
+	case tenantmerge.FieldServices:
+		return m.OldServices(ctx)
+	case tenantmerge.FieldOutletMap:
+		return m.OldOutletMap(ctx)
+	case tenantmerge.FieldReport:
+		return m.OldReport(ctx)
+	case tenantmerge.FieldSteps:
+		return m.OldSteps(ctx)
+	case tenantmerge.FieldRequestedBy:
+		return m.OldRequestedBy(ctx)
+	case tenantmerge.FieldLastError:
+		return m.OldLastError(ctx)
+	case tenantmerge.FieldCreatedAt:
+		return m.OldCreatedAt(ctx)
+	case tenantmerge.FieldUpdatedAt:
+		return m.OldUpdatedAt(ctx)
+	case tenantmerge.FieldCompletedAt:
+		return m.OldCompletedAt(ctx)
+	}
+	return nil, fmt.Errorf("unknown TenantMerge field %s", name)
+}
+
+// SetField sets the value of a field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *TenantMergeMutation) SetField(name string, value ent.Value) error {
+	switch name {
+	case tenantmerge.FieldSourceTenantID:
+		v, ok := value.(uuid.UUID)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetSourceTenantID(v)
+		return nil
+	case tenantmerge.FieldTargetTenantID:
+		v, ok := value.(uuid.UUID)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetTargetTenantID(v)
+		return nil
+	case tenantmerge.FieldStatus:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetStatus(v)
+		return nil
+	case tenantmerge.FieldServices:
+		v, ok := value.([]string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetServices(v)
+		return nil
+	case tenantmerge.FieldOutletMap:
+		v, ok := value.(map[string]string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetOutletMap(v)
+		return nil
+	case tenantmerge.FieldReport:
+		v, ok := value.(map[string]interface{})
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetReport(v)
+		return nil
+	case tenantmerge.FieldSteps:
+		v, ok := value.(map[string]mergestate.StepState)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetSteps(v)
+		return nil
+	case tenantmerge.FieldRequestedBy:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetRequestedBy(v)
+		return nil
+	case tenantmerge.FieldLastError:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetLastError(v)
+		return nil
+	case tenantmerge.FieldCreatedAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetCreatedAt(v)
+		return nil
+	case tenantmerge.FieldUpdatedAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetUpdatedAt(v)
+		return nil
+	case tenantmerge.FieldCompletedAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetCompletedAt(v)
+		return nil
+	}
+	return fmt.Errorf("unknown TenantMerge field %s", name)
+}
+
+// AddedFields returns all numeric fields that were incremented/decremented during
+// this mutation.
+func (m *TenantMergeMutation) AddedFields() []string {
+	return nil
+}
+
+// AddedField returns the numeric value that was incremented/decremented on a field
+// with the given name. The second boolean return value indicates that this field
+// was not set, or was not defined in the schema.
+func (m *TenantMergeMutation) AddedField(name string) (ent.Value, bool) {
+	return nil, false
+}
+
+// AddField adds the value to the field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *TenantMergeMutation) AddField(name string, value ent.Value) error {
+	switch name {
+	}
+	return fmt.Errorf("unknown TenantMerge numeric field %s", name)
+}
+
+// ClearedFields returns all nullable fields that were cleared during this
+// mutation.
+func (m *TenantMergeMutation) ClearedFields() []string {
+	var fields []string
+	if m.FieldCleared(tenantmerge.FieldServices) {
+		fields = append(fields, tenantmerge.FieldServices)
+	}
+	if m.FieldCleared(tenantmerge.FieldOutletMap) {
+		fields = append(fields, tenantmerge.FieldOutletMap)
+	}
+	if m.FieldCleared(tenantmerge.FieldReport) {
+		fields = append(fields, tenantmerge.FieldReport)
+	}
+	if m.FieldCleared(tenantmerge.FieldSteps) {
+		fields = append(fields, tenantmerge.FieldSteps)
+	}
+	if m.FieldCleared(tenantmerge.FieldLastError) {
+		fields = append(fields, tenantmerge.FieldLastError)
+	}
+	if m.FieldCleared(tenantmerge.FieldCompletedAt) {
+		fields = append(fields, tenantmerge.FieldCompletedAt)
+	}
+	return fields
+}
+
+// FieldCleared returns a boolean indicating if a field with the given name was
+// cleared in this mutation.
+func (m *TenantMergeMutation) FieldCleared(name string) bool {
+	_, ok := m.clearedFields[name]
+	return ok
+}
+
+// ClearField clears the value of the field with the given name. It returns an
+// error if the field is not defined in the schema.
+func (m *TenantMergeMutation) ClearField(name string) error {
+	switch name {
+	case tenantmerge.FieldServices:
+		m.ClearServices()
+		return nil
+	case tenantmerge.FieldOutletMap:
+		m.ClearOutletMap()
+		return nil
+	case tenantmerge.FieldReport:
+		m.ClearReport()
+		return nil
+	case tenantmerge.FieldSteps:
+		m.ClearSteps()
+		return nil
+	case tenantmerge.FieldLastError:
+		m.ClearLastError()
+		return nil
+	case tenantmerge.FieldCompletedAt:
+		m.ClearCompletedAt()
+		return nil
+	}
+	return fmt.Errorf("unknown TenantMerge nullable field %s", name)
+}
+
+// ResetField resets all changes in the mutation for the field with the given name.
+// It returns an error if the field is not defined in the schema.
+func (m *TenantMergeMutation) ResetField(name string) error {
+	switch name {
+	case tenantmerge.FieldSourceTenantID:
+		m.ResetSourceTenantID()
+		return nil
+	case tenantmerge.FieldTargetTenantID:
+		m.ResetTargetTenantID()
+		return nil
+	case tenantmerge.FieldStatus:
+		m.ResetStatus()
+		return nil
+	case tenantmerge.FieldServices:
+		m.ResetServices()
+		return nil
+	case tenantmerge.FieldOutletMap:
+		m.ResetOutletMap()
+		return nil
+	case tenantmerge.FieldReport:
+		m.ResetReport()
+		return nil
+	case tenantmerge.FieldSteps:
+		m.ResetSteps()
+		return nil
+	case tenantmerge.FieldRequestedBy:
+		m.ResetRequestedBy()
+		return nil
+	case tenantmerge.FieldLastError:
+		m.ResetLastError()
+		return nil
+	case tenantmerge.FieldCreatedAt:
+		m.ResetCreatedAt()
+		return nil
+	case tenantmerge.FieldUpdatedAt:
+		m.ResetUpdatedAt()
+		return nil
+	case tenantmerge.FieldCompletedAt:
+		m.ResetCompletedAt()
+		return nil
+	}
+	return fmt.Errorf("unknown TenantMerge field %s", name)
+}
+
+// AddedEdges returns all edge names that were set/added in this mutation.
+func (m *TenantMergeMutation) AddedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// AddedIDs returns all IDs (to other nodes) that were added for the given edge
+// name in this mutation.
+func (m *TenantMergeMutation) AddedIDs(name string) []ent.Value {
+	return nil
+}
+
+// RemovedEdges returns all edge names that were removed in this mutation.
+func (m *TenantMergeMutation) RemovedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// RemovedIDs returns all IDs (to other nodes) that were removed for the edge with
+// the given name in this mutation.
+func (m *TenantMergeMutation) RemovedIDs(name string) []ent.Value {
+	return nil
+}
+
+// ClearedEdges returns all edge names that were cleared in this mutation.
+func (m *TenantMergeMutation) ClearedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// EdgeCleared returns a boolean which indicates if the edge with the given name
+// was cleared in this mutation.
+func (m *TenantMergeMutation) EdgeCleared(name string) bool {
+	return false
+}
+
+// ClearEdge clears the value of the edge with the given name. It returns an error
+// if that edge is not defined in the schema.
+func (m *TenantMergeMutation) ClearEdge(name string) error {
+	return fmt.Errorf("unknown TenantMerge unique edge %s", name)
+}
+
+// ResetEdge resets all changes to the edge with the given name in this mutation.
+// It returns an error if the edge is not defined in the schema.
+func (m *TenantMergeMutation) ResetEdge(name string) error {
+	return fmt.Errorf("unknown TenantMerge edge %s", name)
 }
 
 // UsageMetricMutation represents an operation that mutates the UsageMetric nodes in the graph.

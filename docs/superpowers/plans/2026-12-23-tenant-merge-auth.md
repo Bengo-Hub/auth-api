@@ -37,7 +37,7 @@
 | File | Responsibility |
 |---|---|
 | `internal/ent/schema/tenantmerge.go` (new) | `tenant_merges` table |
-| `internal/modules/tenantmerge/state.go` (new) | merge and service statuses, allowed transitions |
+| `internal/modules/tenantmerge/mergestate/state.go` (new) | merge and service statuses, allowed transitions (a leaf package with no ent import, because the schema's `steps` field uses its `StepState` type) |
 | `internal/modules/tenantmerge/report.go` (new) | dry-run report types and blocker codes |
 | `internal/modules/tenantmerge/taxpin.go` (new) | reading and comparing a tenant's tax PIN |
 | `internal/modules/tenantmerge/dryrun.go` (new) | `Service.DryRun` |
@@ -54,12 +54,12 @@
 ### Task 1: `tenant_merges` record and its state rules
 
 **Files:**
-- Create: `internal/ent/schema/tenantmerge.go`, `internal/modules/tenantmerge/state.go`
-- Test: `internal/modules/tenantmerge/state_test.go`
+- Create: `internal/ent/schema/tenantmerge.go`, `internal/modules/tenantmerge/mergestate/state.go`
+- Test: `internal/modules/tenantmerge/mergestate/state_test.go`
 
 **Interfaces:**
 - Produces: ent `TenantMerge` with fields `id` (UUID, default new), `source_tenant_id` (UUID), `target_tenant_id` (UUID), `status` (string, default `requested`), `services` (JSON `[]string`, the ticked history moves), `outlet_map` (JSON `map[string]string`, S outlet id to O id, optional), `report` (JSON `map[string]any`, the dry run at confirm, optional), `steps` (JSON `map[string]StepState`, optional), `requested_by` (string), `last_error` (string, optional), `created_at`, `updated_at`, `completed_at` (optional, nillable). Indexes on `source_tenant_id`, `target_tenant_id`, `status`.
-- Produces in `tenantmerge`:
+- Produces in `mergestate`:
   - `type Status string` with `StatusRequested = "requested"`, `StatusMovingAccount = "moving_account"`, `StatusWaitingServices = "waiting_services"`, `StatusCompleted = "completed"`, `StatusNeedsAttention = "needs_attention"`, `StatusCancelled = "cancelled"`.
   - `type StepStatus string` with `StepPending`, `StepRunning`, `StepDone`, `StepFailed` (values `pending`, `running`, `done`, `failed`).
   - `type StepState struct { Status StepStatus; Attempts int; LastError string; UpdatedAt time.Time }` with JSON tags `status`, `attempts`, `last_error,omitempty`, `updated_at`.
@@ -109,7 +109,7 @@ func TestOpen(t *testing.T) {
 
 - [ ] **Step 2: Run it and see it fail**
 
-Run: `go test ./internal/modules/tenantmerge/ -run 'TestCanMove|TestOverall|TestOpen' -v`
+Run: `go test ./internal/modules/tenantmerge/mergestate/ -run 'TestCanMove|TestOverall|TestOpen' -v`
 Expected: FAIL, package does not compile (`CanMove` undefined).
 
 - [ ] **Step 3: Write the schema and `state.go`**
@@ -137,7 +137,7 @@ git commit -m "feat(merge): tenant_merges record and its state rules"
 - Test: `internal/modules/tenantmerge/taxpin_test.go`, `dryrun_test.go` (Postgres, skips when local Postgres is down; helper `openMergeDB(t)` copies `openDomainsDB` in `internal/services/domains/downgrade_test.go` with schema `ent_test_tenant_merge`)
 
 **Interfaces:**
-- Consumes: Task 1 (`TenantMerge`, `Status.Open`, `StatusCompleted`); `*subscription.TenantSubscription` (`Limits["max_outlets"]`, `ActiveProducts`, `PlanCode`) from `internal/clients/subscription`.
+- Consumes: Task 1 (`TenantMerge`, `mergestate.Status.Open`, `mergestate.StatusCompleted`); `*subscription.TenantSubscription` (`Limits["max_outlets"]`, `ActiveProducts`, `PlanCode`) from `internal/clients/subscription`.
 - Produces:
   - `func TaxPIN(t *ent.Tenant) string` (column `tax_pin`, else `metadata.kra_pin`, else `metadata.tax_pin`; upper case, all spaces removed; empty when none)
   - `type SubscriptionLookup interface { GetTenantSubscription(ctx context.Context, tenantID uuid.UUID) (*subscription.TenantSubscription, error) }`

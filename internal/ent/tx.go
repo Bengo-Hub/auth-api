@@ -70,6 +70,8 @@ type Tx struct {
 	TenantDomain *TenantDomainClient
 	// TenantMembership is the client for interacting with the TenantMembership builders.
 	TenantMembership *TenantMembershipClient
+	// TenantMerge is the client for interacting with the TenantMerge builders.
+	TenantMerge *TenantMergeClient
 	// UsageMetric is the client for interacting with the UsageMetric builders.
 	UsageMetric *UsageMetricClient
 	// User is the client for interacting with the User builders.
@@ -242,6 +244,7 @@ func (tx *Tx) init() {
 	tx.Tenant = NewTenantClient(tx.config)
 	tx.TenantDomain = NewTenantDomainClient(tx.config)
 	tx.TenantMembership = NewTenantMembershipClient(tx.config)
+	tx.TenantMerge = NewTenantMergeClient(tx.config)
 	tx.UsageMetric = NewUsageMetricClient(tx.config)
 	tx.User = NewUserClient(tx.config)
 	tx.UserEmail = NewUserEmailClient(tx.config)

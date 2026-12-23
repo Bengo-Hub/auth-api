@@ -357,6 +357,18 @@ func (f TenantMembershipFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.V
 	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.TenantMembershipMutation", m)
 }
 
+// The TenantMergeFunc type is an adapter to allow the use of ordinary
+// function as TenantMerge mutator.
+type TenantMergeFunc func(context.Context, *ent.TenantMergeMutation) (ent.Value, error)
+
+// Mutate calls f(ctx, m).
+func (f TenantMergeFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+	if mv, ok := m.(*ent.TenantMergeMutation); ok {
+		return f(ctx, mv)
+	}
+	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.TenantMergeMutation", m)
+}
+
 // The UsageMetricFunc type is an adapter to allow the use of ordinary
 // function as UsageMetric mutator.
 type UsageMetricFunc func(context.Context, *ent.UsageMetricMutation) (ent.Value, error)
