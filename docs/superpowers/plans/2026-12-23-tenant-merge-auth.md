@@ -137,7 +137,7 @@ git commit -m "feat(merge): tenant_merges record and its state rules"
 - Test: `internal/modules/tenantmerge/taxpin_test.go`, `dryrun_test.go` (Postgres, skips when local Postgres is down; helper `openMergeDB(t)` copies `openDomainsDB` in `internal/services/domains/downgrade_test.go` with schema `ent_test_tenant_merge`)
 
 **Interfaces:**
-- Consumes: Task 1 (`TenantMerge`, `mergestate.Status.Open`, `mergestate.StatusCompleted`); `*subscription.TenantSubscription` (`Limits["max_outlets"]`, `ActiveProducts`, `PlanCode`) from `internal/clients/subscription`.
+- Consumes: Task 4's `outletbrand.FromTenant(t *ent.Tenant) Brand` for each moved outlet's planned brand (the `outletbrand` package was written and committed before this task, 52ca169, so the dry run does not read the tenant brand a second way); Task 1 (`TenantMerge`, `mergestate.Status.Open`, `mergestate.StatusCompleted`); `*subscription.TenantSubscription` (`Limits["max_outlets"]`, `ActiveProducts`, `PlanCode`) from `internal/clients/subscription`.
 - Produces:
   - `func TaxPIN(t *ent.Tenant) string` (column `tax_pin`, else `metadata.kra_pin`, else `metadata.tax_pin`; upper case, all spaces removed; empty when none)
   - `type SubscriptionLookup interface { GetTenantSubscription(ctx context.Context, tenantID uuid.UUID) (*subscription.TenantSubscription, error) }`
@@ -146,7 +146,8 @@ git commit -m "feat(merge): tenant_merges record and its state rules"
   - `func (s *Service) DryRun(ctx context.Context, sourceID, targetID uuid.UUID, ticked []string) (*Report, error)`; returns `ErrTenantNotFound` when either tenant is missing, `ErrUnknownService` for a ticked name outside `HistoryServices`
   - `var HistoryServices = []string{"pos", "inventory", "treasury", "ordering", "logistics", "marketflow", "notifications", "erp", "projects"}`
   - `Report` (JSON): `source`, `target` (`TenantRef{ID, Slug, Name}`), `outlets []OutletMove`, `people []PersonMove`, `account AccountCounts`, `plan PlanCheck`, `tax_pin TaxPINCheck`, `services []ServiceScope`, `blockers []Blocker`, `can_merge bool`
-  - `OutletMove{SourceOutletID, SourceCode, Code, Name, CodeChanged bool, Sender string, Brand map[string]any}`
+  - `OutletMove{SourceOutletID, SourceCode, Code, Name, CodeChanged bool, Sender string, Brand outletbrand.Brand}` (the account move writes `Brand.Map()` into the new outlet's `metadata.brand`)
+  - `PersonMove` also carries `Email` (from the user row) so the owner sees who each line is
   - `PersonMove{UserID, Action ("join" | "gain_outlet"), SourceRoles, TargetRoles []string, RoleLower bool}`
   - `AccountCounts{Apps, OAuthClients, IntegrationConfigs, Domains int}`
   - `PlanCheck{PlanCode string, Exempt bool, Limit int, TargetOutlets int, Adding int, Room bool}`
