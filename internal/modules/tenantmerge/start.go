@@ -28,6 +28,7 @@ import (
 	"github.com/bengobox/auth-api/internal/modules/tenantmerge/mergestate"
 	"github.com/bengobox/auth-api/internal/platform/outbox"
 	"github.com/bengobox/auth-api/internal/platform/outletevent"
+	"github.com/bengobox/auth-api/internal/services/appoutlet"
 	"github.com/bengobox/auth-api/internal/services/outletbrand"
 )
 
@@ -325,10 +326,22 @@ func (s *Service) movePeople(ctx context.Context, tx *ent.Tx, src, tgt *ent.Tena
 
 // moveSignIn re-points the source's apps, integrations, OAuth clients and domains to the target.
 // An integration the target has its own of stays with the source. A domain that served the whole
-// source now serves its HQ outlet, so it keeps showing the source's brand.
+// source now serves its HQ outlet, so it keeps showing the source's brand. An app that acted for the
+// whole source now acts for its HQ outlet only, so its key never reads or books the target's other
+// outlets.
 func moveSignIn(ctx context.Context, tx *ent.Tx, src, tgt *ent.Tenant, keptIntegrations []string, hq *uuid.UUID) error {
-	if err := tx.App.Update().Where(app.TenantID(src.ID)).SetTenantID(tgt.ID).Exec(ctx); err != nil {
+	apps, err := tx.App.Query().Where(app.TenantID(src.ID)).All(ctx)
+	if err != nil {
 		return err
+	}
+	for _, a := range apps {
+		u := tx.App.UpdateOne(a).SetTenantID(tgt.ID)
+		if hq != nil && appoutlet.Of(a.Metadata) == nil {
+			u.SetMetadata(appoutlet.With(a.Metadata, *hq))
+		}
+		if err := u.Exec(ctx); err != nil {
+			return err
+		}
 	}
 	ic := tx.IntegrationConfig.Update().Where(integrationconfig.TenantID(src.ID))
 	if len(keptIntegrations) > 0 {

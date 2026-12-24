@@ -23,6 +23,7 @@ import (
 
 	"github.com/bengobox/auth-api/internal/config"
 	entapp "github.com/bengobox/auth-api/internal/ent/app"
+	"github.com/bengobox/auth-api/internal/services/appoutlet"
 	"github.com/bengobox/auth-api/internal/token"
 )
 
@@ -194,6 +195,22 @@ func TestClientCredentialsGrant(t *testing.T) {
 	}
 	if _, has := claims["roles"]; has {
 		t.Fatal("a client_credentials token must not carry roles")
+	}
+	if _, has := claims["outlet_id"]; has {
+		t.Fatal("an app for the whole business must carry no outlet")
+	}
+
+	// An app bound to one outlet (a merged business's panel) carries it.
+	outlet := uuid.New()
+	client.App.UpdateOneID(a.ID).SetMetadata(appoutlet.With(nil, outlet)).ExecX(ctx)
+	rec = call(url.Values{"grant_type": {"client_credentials"}, "scope": {"etims:read"}}, a.ClientID, secret)
+	_ = json.Unmarshal(rec.Body.Bytes(), &body)
+	claims = jwt.MapClaims{}
+	if _, err := jwt.ParseWithClaims(body.AccessToken, claims, func(*jwt.Token) (any, error) { return &key.PublicKey, nil }); err != nil {
+		t.Fatalf("parse outlet token: %v", err)
+	}
+	if claims["outlet_id"] != outlet.String() {
+		t.Fatalf("outlet claim = %v, want %s", claims["outlet_id"], outlet)
 	}
 
 	// A suspended app gets no token.

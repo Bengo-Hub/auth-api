@@ -14,6 +14,7 @@ import (
 	"github.com/bengobox/auth-api/internal/ent/outlet"
 	"github.com/bengobox/auth-api/internal/ent/tenantmembership"
 	"github.com/bengobox/auth-api/internal/modules/tenantmerge/mergestate"
+	"github.com/bengobox/auth-api/internal/services/appoutlet"
 	"github.com/bengobox/auth-api/internal/services/outletbrand"
 )
 
@@ -40,7 +41,7 @@ func TestStartMovesTheAccount(t *testing.T) {
 		"contact_phones": []any{map[string]any{"label": "Front desk", "value": "+254700000156"}},
 	}).ExecX(ctx)
 	app := c.App.Create().SetName("The Nook panel").SetClientID("nook-panel").SetKeyHash("h").SetKeyPrefix("cvx_nook").
-		SetTenantID(f.nook.ID).SaveX(ctx)
+		SetTenantID(f.nook.ID).SetMetadata(map[string]any{"kept": "yes"}).SaveX(ctx)
 	client := c.OAuthClient.Create().SetClientID("nook-sso").SetName("The Nook").SetTenantID(f.nook.ID.String()).SaveX(ctx)
 	domain := c.TenantDomain.Create().SetTenantID(f.nook.ID).SetService("ordering").SetHostname("thenook.example").SaveX(ctx)
 	c.User.UpdateOne(f.taka).SetPrimaryTenantID(f.nook.ID.String()).ExecX(ctx)
@@ -80,6 +81,8 @@ func TestStartMovesTheAccount(t *testing.T) {
 
 	if a := c.App.GetX(ctx, app.ID); a.TenantID == nil || *a.TenantID != f.loft.ID {
 		t.Fatalf("app tenant = %v", a.TenantID)
+	} else if o := appoutlet.Of(a.Metadata); o == nil || *o != f.nookMain.ID || a.Metadata["kept"] != "yes" {
+		t.Fatalf("the panel must act for The Nook's outlet only, keeping its metadata: %v", a.Metadata)
 	}
 	if oc := c.OAuthClient.GetX(ctx, client.ID); oc.TenantID != f.loft.ID.String() {
 		t.Fatalf("oauth client tenant = %q", oc.TenantID)

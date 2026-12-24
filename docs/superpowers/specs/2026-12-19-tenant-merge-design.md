@@ -299,7 +299,11 @@ its own database; only its platform records move.
    S's rows in any tenant table the step does not know, a closed T period covering an S entry, or
    projects and cost centres on S's ledger block the step with the counts. S's API key needs nothing
    in treasury: the account move re-points S's apps, and treasury's 60 second key cache follows.
-6. the-nook: outlet setting and the outlet on every platform call.
+6. the-nook: outlet setting and the outlet on every platform call. **Auth part built 2026-12-24:**
+   the account move binds each of S's Apps to O (App `metadata.outlet_id`, only where unset), and
+   key validation and client_credentials tokens return `outlet_id`. A service can therefore scope an
+   App key to its outlet without the app sending anything. Treasury's tenant API is the first to
+   read it; the app still sends `CODEVERTEX_OUTLET` to services called with user tokens.
 7. auth-ui: the merge wizard and the outlet brand editor.
 8. Production dry run; the owner confirms; the run.
 

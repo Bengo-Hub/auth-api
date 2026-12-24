@@ -15,6 +15,7 @@ import (
 	"github.com/bengobox/auth-api/internal/ent"
 	entapp "github.com/bengobox/auth-api/internal/ent/app"
 	"github.com/bengobox/auth-api/internal/ent/tenant"
+	"github.com/bengobox/auth-api/internal/services/appoutlet"
 )
 
 // GrantClientCredentials is the OAuth2 grant (RFC 6749 section 4.4) a developer App uses to
@@ -118,7 +119,7 @@ func (h *OIDCHandler) clientCredentialsToken(w http.ResponseWriter, r *http.Requ
 	}
 	now := time.Now()
 	exp := now.Add(ttl)
-	signed, err := h.tokenSvc.SignJWT(map[string]any{
+	claims := map[string]any{
 		"iss":         h.cfg.Token.Issuer,
 		"aud":         []string{h.cfg.Token.ClientCredentialsAudience},
 		"sub":         a.ClientID,
@@ -128,14 +129,19 @@ func (h *OIDCHandler) clientCredentialsToken(w http.ResponseWriter, r *http.Requ
 		"tenant_slug": tenantSlug,
 		// An array, as in every Codevertex access token (shared auth-client Claims.Scope). The
 		// response body's scope stays the RFC 6749 space-separated string.
-		"scope": scopes,
-		"env":         string(a.Environment),
-		"token_use":   TokenUseClientCredentials,
-		"jti":         uuid.NewString(),
-		"iat":         now.Unix(),
-		"nbf":         now.Unix(),
-		"exp":         exp.Unix(),
-	})
+		"scope":     scopes,
+		"env":       string(a.Environment),
+		"token_use": TokenUseClientCredentials,
+		"jti":       uuid.NewString(),
+		"iat":       now.Unix(),
+		"nbf":       now.Unix(),
+		"exp":       exp.Unix(),
+	}
+	// An App bound to one outlet (appoutlet) carries it, as key validation does.
+	if o := appoutlet.Of(a.Metadata); o != nil {
+		claims["outlet_id"] = o.String()
+	}
+	signed, err := h.tokenSvc.SignJWT(claims)
 	if err != nil {
 		h.logger.Error("client_credentials: sign", zap.Error(err))
 		oauthError(w, http.StatusInternalServerError, "server_error", "token issuance failed")

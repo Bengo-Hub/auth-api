@@ -574,3 +574,5 @@ curl https://sso.codevertexafrica.com/api/v1/admin/api-keys/validate \
   -H "X-API-Key: bng_app_<token>"
 # Response: { "client_id": "app_abc123", "scopes": ["s2s:*"], "roles": ["superuser","service"] }
 ```
+
+An App can belong to one outlet of its business (App `metadata.outlet_id`, 24 December 2026). Key validation then also returns `"outlet_id"`, and a client_credentials access token carries the `outlet_id` claim. Services treat such a caller as that outlet only: what it creates is stamped with the outlet, and it reads only that outlet's records. The App list and detail responses show `outlet_id` too. Today only a merge sets it: when a business joins another as an outlet, its own Apps move with it and act for that outlet, so its site or panel keeps working on its own records without seeing the rest of the business.

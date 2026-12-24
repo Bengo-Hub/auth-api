@@ -11,6 +11,7 @@ import (
 	"github.com/bengobox/auth-api/internal/ent"
 	entapp "github.com/bengobox/auth-api/internal/ent/app"
 	"github.com/bengobox/auth-api/internal/ent/tenant"
+	"github.com/bengobox/auth-api/internal/services/appoutlet"
 	"github.com/bengobox/auth-api/internal/token"
 	"go.uber.org/zap"
 )
@@ -52,6 +53,9 @@ type ValidateAPIKeyResponse struct {
 	Roles       []string `json:"roles"`
 	Service     string   `json:"service,omitempty"`
 	Environment string   `json:"environment"` // sandbox or production
+	// OutletID is set when the App acts for one outlet only (appoutlet): services then stamp what
+	// it writes with that outlet and show it only that outlet's records.
+	OutletID string `json:"outlet_id,omitempty"`
 }
 
 // hashAPIKey is the SHA-256 hex digest stored for every App secret (256-bit random secrets need
@@ -127,7 +131,7 @@ func (h *APIKeyHandler) ResolveAppToken(ctx context.Context, r *http.Request, to
 		roles = []string{"superuser", "service"}
 	}
 
-	return &ValidateAPIKeyResponse{
+	resp = &ValidateAPIKeyResponse{
 		ClientID:    a.ClientID,
 		TenantID:    tenantIDStr,
 		TenantSlug:  tenantSlug,
@@ -135,7 +139,11 @@ func (h *APIKeyHandler) ResolveAppToken(ctx context.Context, r *http.Request, to
 		Roles:       roles,
 		Service:     string(a.AppType),
 		Environment: string(a.Environment),
-	}, http.StatusOK, "", "", nil
+	}
+	if o := appoutlet.Of(a.Metadata); o != nil {
+		resp.OutletID = o.String()
+	}
+	return resp, http.StatusOK, "", "", nil
 }
 
 // getKeyPrefix extracts the prefix from a secret for logging.

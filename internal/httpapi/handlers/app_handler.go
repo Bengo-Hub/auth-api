@@ -13,6 +13,7 @@ import (
 	"github.com/bengobox/auth-api/internal/ent"
 	"github.com/bengobox/auth-api/internal/ent/app"
 	authmiddleware "github.com/bengobox/auth-api/internal/httpapi/middleware"
+	"github.com/bengobox/auth-api/internal/services/appoutlet"
 	"github.com/bengobox/auth-api/internal/token"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -68,6 +69,7 @@ type AppResponse struct {
 	ClientID    string    `json:"client_id"`
 	KeyPrefix   string    `json:"key_prefix"`
 	TenantID    *string   `json:"tenant_id,omitempty"`
+	OutletID    *string   `json:"outlet_id,omitempty"` // set when the App acts for one outlet only
 	Scopes      []string  `json:"scopes,omitempty"`
 	AllowedIPs  []string  `json:"allowed_ips,omitempty"`
 	Status      string    `json:"status"`
@@ -288,6 +290,10 @@ func appToResponse(a *ent.App) AppResponse {
 		s := p.ExpiresAt.UTC().Format(time.RFC3339)
 		resp.PreviousKeyExpiresAt = &s
 		resp.PreviousKeyPrefix = p.Prefix
+	}
+	if o := appoutlet.Of(a.Metadata); o != nil {
+		s := o.String()
+		resp.OutletID = &s
 	}
 	return resp
 }
