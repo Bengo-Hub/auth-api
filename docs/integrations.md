@@ -898,10 +898,13 @@ own subject.
 |---|---|---|
 | `auth.outlet.updated` | auth, one per moved outlet | the usual outlet payload, now with T's `tenant_id` and the outlet's `brand` |
 | `auth.tenant.updated` | auth, for S | the usual tenant payload with `status: merged` and `merged_into` (T's id) |
-| `auth.tenant.merge.requested` | auth, at the start and on each retry | `merge_id`, `source_tenant_id`, `source_slug`, `target_tenant_id`, `target_slug`, `outlets` `[{id, code, name}]`, `outlet_map` `{S outlet id: same id}`, `steps` `[{service, history}]` |
-| `<service>.tenant.merge.completed` | each service | `merge_id`, `service`, `rows` (how many records it moved) |
-| `<service>.tenant.merge.failed` | each service | `merge_id`, `service`, `reason` (shown to the platform owner) |
+| `auth.tenant.merge.requested` | auth, at the start and on each retry | `merge_id`, `source_tenant_id`, `source_slug`, `target_tenant_id`, `target_slug`, `outlets` `[{id, code, name}]`, `outlet_map` `{S outlet id: same id}`, `hq_outlet_id` (the outlet S as a whole became), `steps` `[{service, history}]` |
+| `<prefix>.tenant.merge.completed` | each service | `merge_id`, `service`, `rows` (how many records it moved) |
+| `<prefix>.tenant.merge.failed` | each service | `merge_id`, `service`, `reason` (shown to the platform owner) |
 
+- `<prefix>` is the service's own subject prefix, the one its outbox stream already carries
+  (`subscription` for subscriptions-api, `treasury`, `marketflow`, `notifications`). `service` is
+  the step's name from `steps` and should always be sent; auth falls back to the prefix without it.
 - `steps` names every service the request is for: `subscriptions` always, then each history
   service S subscribes to. A service acts only on its own entry, and moves S's history to T only
   when its `history` is true. A retry's request holds only the retried step.

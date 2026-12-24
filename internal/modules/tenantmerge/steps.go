@@ -143,7 +143,16 @@ func (s *Service) requestAgain(ctx context.Context, tx *ent.Tx, m *ent.TenantMer
 	if err != nil {
 		return err
 	}
-	return writeRequested(ctx, tx, m, ref(src), ref(tgt), outlets, []string{service})
+	var hq *uuid.UUID
+	if id, err := uuid.Parse(stringMeta(src.Metadata, MetaMergedIntoOutlet)); err == nil {
+		hq = &id
+	}
+	return writeRequested(ctx, tx, m, ref(src), ref(tgt), outlets, hq, []string{service})
+}
+
+func stringMeta(md map[string]any, key string) string {
+	s, _ := md[key].(string)
+	return s
 }
 
 // updateMerge changes a merge's steps under a row lock, then moves its status to what the steps

@@ -114,7 +114,8 @@ func TestStartMovesTheAccount(t *testing.T) {
 	if err := json.Unmarshal(ev.Payload, &event); err != nil {
 		t.Fatal(err)
 	}
-	if event.Payload["merge_id"] != m.ID.String() || event.Payload["source_slug"] != "the-nook" || event.Payload["target_slug"] != "urban-loft" {
+	if event.Payload["merge_id"] != m.ID.String() || event.Payload["source_slug"] != "the-nook" || event.Payload["target_slug"] != "urban-loft" ||
+		event.Payload["hq_outlet_id"] != f.nookMain.ID.String() {
 		t.Fatalf("merge requested = %v", event.Payload)
 	}
 	steps, _ := event.Payload["steps"].([]any)

@@ -192,7 +192,7 @@ func (s *Service) moveAccount(ctx context.Context, tx *ent.Tx, in StartInput, r 
 			return nil, err
 		}
 	}
-	if err := writeRequested(ctx, tx, m, r.Source, r.Target, moved, r.Steps); err != nil {
+	if err := writeRequested(ctx, tx, m, r.Source, r.Target, moved, hq, r.Steps); err != nil {
 		return nil, err
 	}
 	return m, nil
@@ -200,9 +200,9 @@ func (s *Service) moveAccount(ctx context.Context, tx *ent.Tx, in StartInput, r 
 
 // writeRequested writes auth.tenant.merge.requested for the given steps, the event each service's
 // merge handler acts on.
-func writeRequested(ctx context.Context, tx *ent.Tx, m *ent.TenantMerge, src, tgt TenantRef, outlets []*ent.Outlet, steps []string) error {
+func writeRequested(ctx context.Context, tx *ent.Tx, m *ent.TenantMerge, src, tgt TenantRef, outlets []*ent.Outlet, hq *uuid.UUID, steps []string) error {
 	return outbox.Write(ctx, tx.Client(), tgt.ID, MergeAggregate, m.ID, EventMergeRequested, tgt.Slug,
-		requestedPayload(m, src, tgt, outlets, steps))
+		requestedPayload(m, src, tgt, outlets, hq, steps))
 }
 
 // lockTenants holds both tenant rows to the end of the transaction, in id order so two merges of
@@ -383,7 +383,9 @@ func reportMap(r *Report) (map[string]any, error) {
 }
 
 // requestedPayload is what each service's merge handler reads. It never carries the tax PIN.
-func requestedPayload(m *ent.TenantMerge, src, tgt TenantRef, moved []*ent.Outlet, names []string) map[string]any {
+// hq_outlet_id is the outlet the source as a whole became (its HQ), for records that belonged to
+// the whole business rather than one outlet, such as an email domain.
+func requestedPayload(m *ent.TenantMerge, src, tgt TenantRef, moved []*ent.Outlet, hq *uuid.UUID, names []string) map[string]any {
 	outlets := make([]map[string]any, 0, len(moved))
 	for _, o := range moved {
 		outlets = append(outlets, map[string]any{"id": o.ID.String(), "code": o.Code, "name": o.Name})
@@ -392,7 +394,7 @@ func requestedPayload(m *ent.TenantMerge, src, tgt TenantRef, moved []*ent.Outle
 	for _, name := range names {
 		steps = append(steps, map[string]any{"service": name, "history": slices.Contains(m.Services, name)})
 	}
-	return map[string]any{
+	data := map[string]any{
 		"merge_id":         m.ID.String(),
 		"source_tenant_id": src.ID.String(),
 		"source_slug":      src.Slug,
@@ -402,4 +404,8 @@ func requestedPayload(m *ent.TenantMerge, src, tgt TenantRef, moved []*ent.Outle
 		"outlet_map":       m.OutletMap,
 		"steps":            steps,
 	}
+	if hq != nil {
+		data["hq_outlet_id"] = hq.String()
+	}
+	return data
 }

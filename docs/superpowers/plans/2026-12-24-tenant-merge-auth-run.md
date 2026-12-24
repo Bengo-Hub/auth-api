@@ -40,8 +40,8 @@
 - `Report.Steps []string` (JSON `steps`) lists the services that will be asked to move their part. These are subscriptions, then every `HistoryServices` entry S subscribes to. `ServiceScope.Ticked` only says whether that service also moves history.
 - Admin detection reuses `hasTenantAdminRole(roles)` through a new `RoleRanker` method, `IsAdmin(roles []string) bool`. Task 2 also needs `MultiOutlet(roles []string) bool`, which is `holdsMultiOutletRole`. Both are added now.
 
-- [ ] Test `TestDryRunFlagsJoiningAdmin`: a new S member with roles `admin` gets `gains_target_admin`, and a cashier does not. Test `TestDryRunSteps`: S subscribes to treasury, marketflow and notifications, so `Steps` is `["subscriptions","treasury","marketflow","notifications"]`, in `HistoryServices` order after subscriptions.
-- [ ] Implement, run `go test ./internal/modules/tenantmerge/`, and commit `feat(merge): flag joining admins and list the services asked to move`.
+- [x] Test `TestDryRunFlagsJoiningAdmin`: a new S member with roles `admin` gets `gains_target_admin`, and a cashier does not. Test `TestDryRunSteps`: S subscribes to treasury, marketflow and notifications, so `Steps` is `["subscriptions","treasury","marketflow","notifications"]`, in `HistoryServices` order after subscriptions.
+- [x] Implement, run `go test ./internal/modules/tenantmerge/`, and commit `feat(merge): flag joining admins and list the services asked to move`.
 
 ### Task 2: `Start`, the account move
 
@@ -131,6 +131,8 @@ Built 2026-12-24, with these changes from the text above:
 
 ### Task 5: docs, full run, push
 
-- [ ] Update `docs/integrations.md` "Tenant merge" with the event contract: `auth.tenant.merge.requested` and the result subjects the services publish, with their payloads. Update the spec status line and Part B of the decisions file.
-- [ ] Run `go test ./...` (build slot), scan for secrets, push to main, and watch CI by `headSha`.
-- [ ] Do not run the merge in production. That waits for the owner's own confirmation.
+- [x] Update `docs/integrations.md` "Tenant merge" with the event contract: `auth.tenant.merge.requested` and the result subjects the services publish, with their payloads. Update the spec status line and Part B of the decisions file.
+- [x] Run `go test ./...` (build slot), scan for secrets, push to main, and watch CI by `headSha`. Pushed 2d0ba9c on 2026-12-24; both workflows passed and it is deployed.
+- [x] Do not run the merge in production. That waits for the owner's own confirmation.
+
+Follow-up the same day: the request payload gained `hq_outlet_id` (the outlet S as a whole became), which the subscriptions step needs for S's email domains, and the docs now say the answer subject starts with the service's own subject prefix (`subscription.` for subscriptions-api).
