@@ -289,7 +289,16 @@ its own database; only its platform records move.
    History moves leads, campaigns, activities, chats, meetings, testimonials and tasks. Deals, nurture
    enrollments and funnel leads of S block the step with the counts (The Nook has none). Still open:
    the chat widget and inbox reading O's number, which needs requests that name their outlet (step 6).
-5. treasury-api: merge handler (journals tagged O, S's API key re-pointed).
+5. treasury-api: merge handler (journals tagged O, S's API key re-pointed). **Merge handler built
+   2026-12-24** (treasury-api cbc93665). Always: S's chart lines T lacks (matched by code; The Nook
+   has 7, and the shared till 1100-01 stays one account), its gateways and webhook endpoints, which
+   become O's own, and its bank accounts unless T holds the same number. Webhook endpoints gained
+   `outlet_id`, so O's endpoint hears only O's payments, and payment and refund events carry the
+   outlet. History moves journal entries renumbered with O's code (`NOOK-000001`, the old number kept
+   in metadata), ledger lines onto T's accounts by code, and payments unless T holds the reference.
+   S's rows in any tenant table the step does not know, a closed T period covering an S entry, or
+   projects and cost centres on S's ledger block the step with the counts. S's API key needs nothing
+   in treasury: the account move re-points S's apps, and treasury's 60 second key cache follows.
 6. the-nook: outlet setting and the outlet on every platform call.
 7. auth-ui: the merge wizard and the outlet brand editor.
 8. Production dry run; the owner confirms; the run.
