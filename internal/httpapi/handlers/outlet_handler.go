@@ -15,6 +15,7 @@ import (
 	"github.com/bengobox/auth-api/internal/ent/tenantmembership"
 	authmiddleware "github.com/bengobox/auth-api/internal/httpapi/middleware"
 	"github.com/bengobox/auth-api/internal/platform/outbox"
+	"github.com/bengobox/auth-api/internal/services/outletbrand"
 	"github.com/bengobox/auth-api/internal/services/usecase"
 	"github.com/bengobox/auth-api/internal/token"
 	"github.com/go-chi/chi/v5"
@@ -121,8 +122,10 @@ type outletResponse struct {
 	Metadata           map[string]any `json:"metadata,omitempty"`
 	Latitude           *float64       `json:"latitude,omitempty"`
 	Longitude          *float64       `json:"longitude,omitempty"`
-	CreatedAt          time.Time      `json:"created_at"`
-	UpdatedAt          time.Time      `json:"updated_at"`
+	// EffectiveBrand is the outlet's own metadata.brand with the tenant's brand for the rest.
+	EffectiveBrand outletbrand.Brand `json:"effective_brand"`
+	CreatedAt      time.Time         `json:"created_at"`
+	UpdatedAt      time.Time         `json:"updated_at"`
 }
 
 type selectOutletRequest struct {
@@ -130,7 +133,8 @@ type selectOutletRequest struct {
 	OutletID         string `json:"outlet_id"`
 }
 
-func outletToResponse(o *ent.Outlet) outletResponse {
+// outletToResponse builds the outlet view; t is the outlet's tenant, for the inherited brand.
+func outletToResponse(t *ent.Tenant, o *ent.Outlet) outletResponse {
 	lat, lng := outletPin(o.Metadata)
 	return outletResponse{
 		ID:                 o.ID.String(),
@@ -147,6 +151,7 @@ func outletToResponse(o *ent.Outlet) outletResponse {
 		Metadata:           o.Metadata,
 		Latitude:           lat,
 		Longitude:          lng,
+		EffectiveBrand:     outletbrand.Effective(t, o.Metadata),
 		CreatedAt:          o.CreatedAt,
 		UpdatedAt:          o.UpdatedAt,
 	}
@@ -222,8 +227,11 @@ func restrictFacilityTypeMetadata(isPlatformOwnerCaller bool, metadata map[strin
 // withOutletContacts merges the location/contact payload keys into an outlet event payload so
 // downstream mirrors (pos receipts, inventory) stay in sync: the physical address/location and
 // the freeform metadata — notably metadata.contact_phones, a list of {label, value} pairs
-// (e.g. {label:"MTN", value:"+256782323113"}) printed on receipts as the "Mobile:" line.
-func withOutletContacts(data map[string]any, o *ent.Outlet) map[string]any {
+// (e.g. {label:"MTN", value:"+256782323113"}) printed on receipts as the "Mobile:" line. It also
+// carries the outlet's effective brand (its own metadata.brand, the tenant's t for the rest) so
+// services cache it the way they cache the tenant brand.
+func withOutletContacts(data map[string]any, t *ent.Tenant, o *ent.Outlet) map[string]any {
+	data["brand"] = outletbrand.Effective(t, o.Metadata).Map()
 	if o.Address != nil && *o.Address != "" {
 		data["address"] = *o.Address
 	}
@@ -276,6 +284,35 @@ func applyOutletPin(next, existing map[string]any, lat, lng *float64) (map[strin
 		}
 	}
 	return next, nil
+}
+
+// logoGroupOutletBrand is the object storage folder for outlet logos.
+const logoGroupOutletBrand = "outlet-brand"
+
+// applyOutletBrand validates the brand in an outlet's metadata (cleaned in place) and stores an
+// uploaded logo on the shared storage like the tenant logo, so events carry a link, not an image.
+func applyOutletBrand(ctx context.Context, tenantID uuid.UUID, md map[string]any) error {
+	raw, has := md[outletbrand.MetadataKey]
+	if !has {
+		return nil
+	}
+	b, err := outletbrand.Validate(raw)
+	if err != nil {
+		return err
+	}
+	if logo, _ := b["logo_url"].(string); logo != "" {
+		link, err := persistImageRef(ctx, tenantID, logo, logoGroupOutletBrand)
+		if err != nil {
+			return fmt.Errorf("brand: %w", err)
+		}
+		b["logo_url"] = link
+	}
+	if len(b) == 0 {
+		delete(md, outletbrand.MetadataKey)
+	} else {
+		md[outletbrand.MetadataKey] = b
+	}
+	return nil
 }
 
 func (h *OutletHandler) publishOutletEvent(ctx context.Context, tenantID, outletID uuid.UUID, eventType string, data map[string]any) {
@@ -349,7 +386,7 @@ func (h *OutletHandler) ensureHQOutlet(ctx context.Context, t *ent.Tenant) ([]*e
 		"is_hq":               created.IsHq,
 		"status":              created.Status,
 		"applicable_services": usecase.ApplicableServices(created.UseCase),
-	}, created))
+	}, t, created))
 	h.logger.Info("auto-provisioned default HQ outlet for tenant with none",
 		zap.String("tenant_slug", t.Slug),
 		zap.String("outlet_id", created.ID.String()))
@@ -387,7 +424,7 @@ func (h *OutletHandler) ListOutlets(w http.ResponseWriter, r *http.Request) {
 	resp := make([]outletResponse, 0, len(outlets))
 	for _, o := range outlets {
 		if len(limit) == 0 || containsFold(limit, o.ID.String()) {
-			resp = append(resp, outletToResponse(o))
+			resp = append(resp, outletToResponse(t, o))
 		}
 	}
 	writeJSON(w, http.StatusOK, resp)
@@ -479,6 +516,10 @@ func (h *OutletHandler) CreateOutlet(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Metadata != nil {
 		restrictFacilityTypeMetadata(h.isPlatformOwner(r), req.Metadata, "")
+		if err := applyOutletBrand(r.Context(), t.ID, req.Metadata); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
 	}
 	md, perr := applyOutletPin(req.Metadata, nil, req.Latitude, req.Longitude)
 	if perr != nil {
@@ -509,9 +550,9 @@ func (h *OutletHandler) CreateOutlet(w http.ResponseWriter, r *http.Request) {
 		"use_case":            o.UseCase,
 		"is_hq":               o.IsHq,
 		"applicable_services": usecase.ApplicableServices(o.UseCase),
-	}, o))
+	}, t, o))
 
-	writeJSON(w, http.StatusCreated, outletToResponse(o))
+	writeJSON(w, http.StatusCreated, outletToResponse(t, o))
 }
 
 // UpdateOutlet PUT /api/v1/tenants/{slug}/outlets/{outlet_id}
@@ -588,6 +629,12 @@ func (h *OutletHandler) UpdateOutlet(w http.ResponseWriter, r *http.Request) {
 	if req.Metadata != nil {
 		existingFacilityType, _ := existing.Metadata["facility_type"].(string)
 		restrictFacilityTypeMetadata(h.isPlatformOwner(r), req.Metadata, existingFacilityType)
+		// A metadata replace that does not name the brand keeps it; "brand": null clears it.
+		req.Metadata = outletbrand.KeepStored(req.Metadata, existing.Metadata)
+		if err := applyOutletBrand(r.Context(), t.ID, req.Metadata); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
 	}
 	md, perr := applyOutletPin(req.Metadata, existing.Metadata, req.Latitude, req.Longitude)
 	if perr != nil {
@@ -618,9 +665,9 @@ func (h *OutletHandler) UpdateOutlet(w http.ResponseWriter, r *http.Request) {
 		"is_hq":               o.IsHq,
 		"status":              o.Status,
 		"applicable_services": usecase.ApplicableServices(o.UseCase),
-	}, o))
+	}, t, o))
 
-	writeJSON(w, http.StatusOK, outletToResponse(o))
+	writeJSON(w, http.StatusOK, outletToResponse(t, o))
 }
 
 // ArchiveOutlet DELETE /api/v1/tenants/{slug}/outlets/{outlet_id}
@@ -841,7 +888,9 @@ func (h *OutletHandler) GetCurrentOutlet(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	writeJSON(w, http.StatusOK, map[string]any{"outlet": outletToResponse(o)})
+	// A missing tenant only leaves the brand without the tenant's values.
+	t, _ := h.ent.Tenant.Get(r.Context(), o.TenantID)
+	writeJSON(w, http.StatusOK, map[string]any{"outlet": outletToResponse(t, o)})
 }
 
 // RepublishOutletEvents POST /internal/outlets/republish?slug={tenantSlug}
@@ -886,7 +935,7 @@ func (h *OutletHandler) RepublishOutletEvents(w http.ResponseWriter, r *http.Req
 			"is_hq":               o.IsHq,
 			"status":              o.Status,
 			"applicable_services": usecase.ApplicableServices(o.UseCase),
-		}, o))
+		}, t, o))
 		count++
 	}
 
