@@ -128,8 +128,12 @@ Auth-api owns the canonical outlet/branch registry. All downstream services mirr
 `tenant_merges` records each merge of one business into another as one more of its outlets: the
 two tenants, the ticked services, the outlet map, the confirmed dry run and one state per step
 (`internal/modules/tenantmerge/mergestate`). A merge is fixed forward and never deleted. The dry
-run (`internal/modules/tenantmerge`) reads only auth's tables and the target's plan. See
-integrations.md, "Tenant merge".
+run (`internal/modules/tenantmerge`) reads only auth's tables and the target's plan. The start
+(`start.go`) does auth's own move in one transaction, with the outlet and merge events in the same
+outbox write, and each service then runs its step on `auth.tenant.merge.requested` and answers on
+`<service>.tenant.merge.completed|failed` (`steps.go`, `platform/events/merge_result_subscriber.go`).
+The outlet event payload has one builder, `internal/platform/outletevent`. See integrations.md,
+"Tenant merge".
 
 ### User & Role Management
 

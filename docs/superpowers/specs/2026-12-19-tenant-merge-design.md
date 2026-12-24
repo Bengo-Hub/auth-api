@@ -4,7 +4,11 @@ Date: 2026-12-19. Owner: platform owner (Codevertex). Status: approved by the ow
 confirmed the Nook merge on 2026-12-23 and the owner added outlet-level branding and senders (see
 "Update 2026-12-23" at the end); the build is in progress. Step 1 in auth-api (the `tenant_merges`
 record, the dry run endpoint, outlet brand and outlet domains) was built on 2026-12-23 per
-`docs/superpowers/plans/2026-12-23-tenant-merge-auth.md`. The production run waits for the owner's
+`docs/superpowers/plans/2026-12-23-tenant-merge-auth.md`. Step 1b (the account move, the services'
+results with the step timeout and retry, the start, status and retry endpoints, and `merged_into` on
+the public lookups) was built on 2026-12-24 per
+`docs/superpowers/plans/2026-12-24-tenant-merge-auth-run.md`. The services' own merge handlers and
+the auth-ui wizard are next. The production run waits for the owner's
 own go-ahead after the dry run. Paid time left on S's plan is not refunded (owner, 2026-12-19).
 
 ## Intent and why

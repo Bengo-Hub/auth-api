@@ -126,9 +126,13 @@ under their own tenant, and the accounts reset link carries `tenant` for brandin
 - `auth.tenant.created` - New tenant created
 - `auth.tenant.updated` - Tenant updated
 - `auth.tenant.synced` - Tenant metadata synced
+- `auth.tenant.merge.requested` - A merge asks each service to run its step (see "Merge events")
 - `auth.outlet.created` - New outlet created
 - `auth.outlet.updated` - Outlet updated
 - `auth.outlet.synced` - Outlet metadata synced
+
+**Events Consumed** (for tenant merges): `<service>.tenant.merge.completed` and
+`<service>.tenant.merge.failed`, queue `auth-tenant-merge`.
 
 ### 4. REST API Pattern
 
@@ -847,10 +851,65 @@ One business (S) becomes an outlet of another (T). Design:
 - Blocker codes: `same_tenant`, `demo_tenant`, `source_merged`, `target_merged`, `merge_open`,
   `tax_pin_missing`, `tax_pin_differs`, `plan_no_room`, `plan_unverified` (the plan could not be
   read, which blocks, unlike creating one outlet).
+  The report also lists `account.integrations_kept`: integrations T already has its own of, which
+  stay with S.
 - `tenant_merges` records each confirmed merge with its status (`requested`, `moving_account`,
-  `waiting_services`, `completed`, `needs_attention`, `cancelled`) and one state per step. The run
-  itself (the account move, `auth.tenant.merge.requested` and the services' results) is the next
-  build step.
+  `waiting_services`, `completed`, `needs_attention`, `cancelled`) and one state per step
+  (`status`, `attempts`, `rows`, `last_error`, `updated_at`). Run plan:
+  `docs/superpowers/plans/2026-12-24-tenant-merge-auth-run.md`.
+
+### Running a merge (2026-12-24)
+
+- `POST /api/v1/admin/tenants/{tenant_id}/merge` with `{"into": "<tenant id or slug>",
+  "services": ["treasury", ...], "confirm_slug": "<S's slug>"}` starts it. It runs the dry run again
+  and answers 409 `merge_blocked` with the report in `details.report` when anything blocks, or 400
+  `confirm_mismatch` when the typed slug is not S's. Otherwise it returns 201 `{merge, report}`.
+- The account move is one transaction, under a lock on both tenant rows:
+  - S's outlets move into T as the same rows, so every outlet id other services store stays valid
+    and `outlet_map` is the identity. Each gets its new code and name, `is_hq: false`, and
+    `metadata.brand` with the look it had in S and `sender: own`. Its other metadata keys stay.
+  - People: someone already in T keeps their T roles, and gains the moved outlets only if those
+    roles limit them to some outlets. Someone new joins with their S roles, keeping their home
+    outlet (or S's HQ) for a floor role and their outlets (or all the moved ones) for a
+    multi-outlet role. S memberships become `merged`, and a `primary_tenant_id` of S becomes T.
+  - S's apps, integrations (except `integrations_kept`), OAuth clients and domains move to T. A
+    domain that served all of S now serves S's HQ outlet.
+  - S gets status `merged` and metadata `merged_into`, `merged_into_slug`, `merged_into_outlet_id`,
+    `merged_at` and `merge_id`. Sign-in already refuses a tenant that is not active.
+  - The merge waits for the services: `account` is done and each step is `pending`.
+- `GET /api/v1/admin/tenants/{tenant_id}/merge` returns the newest merge of S. A step left
+  unanswered past `MERGE_STEP_TIMEOUT` (default `30m`) shows as failed with "no answer from
+  <service>".
+- `POST /api/v1/admin/tenants/{tenant_id}/merge/{merge_id}/retry?service=treasury` asks one service
+  again for a failed step of a merge in `needs_attention` (202; 409 `step_not_failed`; 404 for a
+  merge of another business).
+- The start and each retry are audited (`auth.tenant_merge.started`, `auth.tenant_merge.retried`),
+  never with a tax PIN.
+- `GET /api/v1/tenants/by-slug/{slug}` and `by-id/{tenant_id}` of a merged business add
+  `merged_into` `{id, slug, outlet_code}`, so an app built for it switches to
+  `CODEVERTEX_TENANT=<slug>` and `CODEVERTEX_OUTLET=<outlet_code>`.
+
+### Merge events
+
+Each service that holds S's data runs its own step when it reads the request, and answers on its
+own subject.
+
+| Subject | From | Payload |
+|---|---|---|
+| `auth.outlet.updated` | auth, one per moved outlet | the usual outlet payload, now with T's `tenant_id` and the outlet's `brand` |
+| `auth.tenant.updated` | auth, for S | the usual tenant payload with `status: merged` and `merged_into` (T's id) |
+| `auth.tenant.merge.requested` | auth, at the start and on each retry | `merge_id`, `source_tenant_id`, `source_slug`, `target_tenant_id`, `target_slug`, `outlets` `[{id, code, name}]`, `outlet_map` `{S outlet id: same id}`, `steps` `[{service, history}]` |
+| `<service>.tenant.merge.completed` | each service | `merge_id`, `service`, `rows` (how many records it moved) |
+| `<service>.tenant.merge.failed` | each service | `merge_id`, `service`, `reason` (shown to the platform owner) |
+
+- `steps` names every service the request is for: `subscriptions` always, then each history
+  service S subscribes to. A service acts only on its own entry, and moves S's history to T only
+  when its `history` is true. A retry's request holds only the retried step.
+- auth reads the results with queue `auth-tenant-merge` on core NATS. An answer for an unknown
+  merge, a step that is not the merge's, or a step already done is ignored, so a handler may answer
+  twice. A success that arrives after its step timed out still counts.
+- The merge's own events never carry the tax PIN. The tenant event carries it as it always has,
+  for treasury's issuer block.
 
 ## Tenant slug changes and OAuth redirect URIs
 
