@@ -121,7 +121,13 @@ Built 2026-12-24, with these changes from the text above:
 - The public by-slug and by-id lookups of a merged S add `merged_into` `{id, slug, outlet_code}`, where `outlet_code` is S's HQ outlet in T. This lets an app built for S switch to `CODEVERTEX_TENANT=<slug>` and `CODEVERTEX_OUTLET=<code>`.
 - Each call is audited (`auth.tenant_merge.started`, `auth.tenant_merge.retried`). Only a platform owner can call them, and all are under the existing `/tenants/{tenant_id}` block.
 
-- [ ] Write the handler tests (403 for a non-owner, 409 blocked, a happy path with 201, status, retry, and the `merged_into` lookup). Implement, run the handler tests and `go build ./...` (build slot), and commit `feat(merge): start, status and retry endpoints; merged business lookups point to the parent`.
+Built 2026-12-24, with these changes from the text above:
+- After the commit the start handler sends `auth.tenant.updated` for S through `publishTenantLifecycleEvent`, which now adds `merged_into` for a merged tenant, and drops both slugs from the tenant cache.
+- `outlet_code` comes from a fifth metadata key on S, `merged_into_outlet_id` (S's HQ outlet). The lookup reads the outlet and the parent by id, so it shows their current code and slug even after a rename in T.
+- A 409 for a blocked start carries the report in `details.report`; a mistyped slug is 400 `confirm_mismatch`; retrying a step that has not failed is 409 `step_not_failed`; a merge id of another business is 404.
+- The tests are in `tenant_merge_run_test.go`. The full `go build ./...` runs with Task 5.
+
+- [x] Write the handler tests (403 for a non-owner, 409 blocked, a happy path with 201, status, retry, and the `merged_into` lookup). Implement, run the handler tests and `go build ./...` (build slot), and commit `feat(merge): start, status and retry endpoints; merged business lookups point to the parent`.
 
 ### Task 5: docs, full run, push
 

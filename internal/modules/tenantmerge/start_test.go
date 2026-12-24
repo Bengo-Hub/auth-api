@@ -90,7 +90,8 @@ func TestStartMovesTheAccount(t *testing.T) {
 
 	s := c.Tenant.GetX(ctx, f.nook.ID)
 	if s.Status != statusMerged || s.Metadata["merged_into"] != f.loft.ID.String() || s.Metadata["merged_into_slug"] != "urban-loft" ||
-		s.Metadata["merge_id"] != m.ID.String() || s.Metadata["merged_at"] == nil {
+		s.Metadata["merge_id"] != m.ID.String() || s.Metadata["merged_at"] == nil ||
+		s.Metadata[MetaMergedIntoOutlet] != f.nookMain.ID.String() {
 		t.Fatalf("source = %s %v", s.Status, s.Metadata)
 	}
 

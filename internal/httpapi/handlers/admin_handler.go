@@ -267,7 +267,7 @@ func (h *AdminHandler) publishTenantLifecycleEvent(ctx context.Context, t *ent.T
 	if t.UseCase != nil {
 		useCase = *t.UseCase
 	}
-	h.publishEvent(ctx, t.ID, "auth.tenant", t.ID, eventType, map[string]any{
+	data := map[string]any{
 		"tenant_id":         t.ID.String(),
 		"name":              t.Name,
 		"slug":              t.Slug,
@@ -285,7 +285,12 @@ func (h *AdminHandler) publishTenantLifecycleEvent(ctx context.Context, t *ent.T
 		"support":           tenantSupportPayload(t.Metadata),
 		"opening_hours":     tenantOpeningHoursPayload(t.Metadata),
 		"mailboxes":         tenantMailboxesPayload(t.Metadata),
-	})
+	}
+	// A merged business names the one it became an outlet of, so mirrors can retire it.
+	if into := stringMeta(t.Metadata, tenantmerge.MetaMergedInto); into != "" && t.Status == tenantmerge.StatusMerged {
+		data["merged_into"] = into
+	}
+	h.publishEvent(ctx, t.ID, "auth.tenant", t.ID, eventType, data)
 }
 
 // Tenants — accepts every field the tenant entity can carry so the frontend
@@ -700,6 +705,8 @@ type PublicTenantResponse struct {
 	// Outlet is filled when the lookup names one with ?outlet=<code>: an app run for one outlet
 	// (The Nook's panel, CODEVERTEX_OUTLET) shows that outlet's brand rather than the tenant's.
 	Outlet *PublicOutletBrand `json:"outlet,omitempty"`
+	// MergedInto is filled when the business was merged into another (status "merged").
+	MergedInto *PublicMergedInto `json:"merged_into,omitempty"`
 }
 
 // PublicOutletBrand is one outlet and its effective brand in the public tenant lookups.
@@ -806,6 +813,7 @@ func (h *AdminHandler) GetTenantBySlugPublic(w http.ResponseWriter, r *http.Requ
 	resp := publicTenantResponseFrom(t)
 	resp.StorefrontDomain = h.storefrontDomain(r.Context(), t.ID)
 	resp.Outlet = h.publicOutletBrand(r, t)
+	resp.MergedInto = h.publicMergedInto(r.Context(), t)
 	writeJSON(w, http.StatusOK, resp)
 }
 
@@ -854,6 +862,7 @@ func (h *AdminHandler) GetTenantByIDPublic(w http.ResponseWriter, r *http.Reques
 	resp := publicTenantResponseFrom(t)
 	resp.StorefrontDomain = h.storefrontDomain(r.Context(), t.ID)
 	resp.Outlet = h.publicOutletBrand(r, t)
+	resp.MergedInto = h.publicMergedInto(r.Context(), t)
 	writeJSON(w, http.StatusOK, resp)
 }
 

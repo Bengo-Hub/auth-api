@@ -146,8 +146,11 @@ type AuthHandlers struct {
 	AdminStartTenantBackup    http.HandlerFunc
 	AdminDownloadTenantBackup http.HandlerFunc
 	AdminBackupServices       http.HandlerFunc
-	// Tenant merge (platform owners): the dry run of merging one business into another.
+	// Tenant merge (platform owners): the dry run, the start, its status and retrying a step.
 	PreviewTenantMerge           http.HandlerFunc
+	StartTenantMerge             http.HandlerFunc
+	GetTenantMerge               http.HandlerFunc
+	RetryTenantMerge             http.HandlerFunc
 	AdminCreateClient            http.HandlerFunc
 	AdminListClients             http.HandlerFunc
 	AdminGetClient               http.HandlerFunc
@@ -636,6 +639,9 @@ func NewRouter(deps RouterDeps) http.Handler {
 					}
 					if deps.AuthHandlers.PreviewTenantMerge != nil {
 						r.Get("/merge/preview", deps.AuthHandlers.PreviewTenantMerge)
+						r.Post("/merge", deps.AuthHandlers.StartTenantMerge)
+						r.Get("/merge", deps.AuthHandlers.GetTenantMerge)
+						r.Post("/merge/{merge_id}/retry", deps.AuthHandlers.RetryTenantMerge)
 					}
 					if deps.AuthHandlers.GetOrgSwitcherMembers != nil {
 						r.Get("/org-switcher-members", deps.AuthHandlers.GetOrgSwitcherMembers)

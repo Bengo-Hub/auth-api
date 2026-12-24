@@ -50,6 +50,14 @@ func (e *BlockedError) Is(target error) bool { return target == ErrBlocked }
 // accountStep is auth's own step, done inside the start transaction.
 const accountStep = "account"
 
+// StatusMerged is the tenant status of a business merged into another. Its metadata names the
+// target (MetaMergedInto) and the outlet it became there (MetaMergedIntoOutlet).
+const (
+	StatusMerged         = statusMerged
+	MetaMergedInto       = "merged_into"
+	MetaMergedIntoOutlet = "merged_into_outlet_id"
+)
+
 // Merge event types, on aggregate auth.tenant.merge (subject auth.tenant.merge.<type>).
 const (
 	MergeAggregate      = "auth.tenant.merge"
@@ -175,7 +183,7 @@ func (s *Service) moveAccount(ctx context.Context, tx *ent.Tx, in StartInput, r 
 	if err != nil {
 		return nil, err
 	}
-	if err := retireSource(ctx, tx, src, tgt, m.ID, now); err != nil {
+	if err := retireSource(ctx, tx, src, tgt, m.ID, hq, now); err != nil {
 		return nil, err
 	}
 
@@ -337,16 +345,20 @@ func moveSignIn(ctx context.Context, tx *ent.Tx, src, tgt *ent.Tenant, keptInteg
 }
 
 // retireSource marks the source merged and records where it went. Sign-in already refuses a
-// tenant that is not active, and public lookups read merged_into to send visitors on.
-func retireSource(ctx context.Context, tx *ent.Tx, src, tgt *ent.Tenant, mergeID uuid.UUID, at time.Time) error {
+// tenant that is not active, and public lookups read merged_into to send visitors on, to the
+// outlet in merged_into_outlet_id (the source's HQ).
+func retireSource(ctx context.Context, tx *ent.Tx, src, tgt *ent.Tenant, mergeID uuid.UUID, hq *uuid.UUID, at time.Time) error {
 	md := maps.Clone(src.Metadata)
 	if md == nil {
 		md = map[string]any{}
 	}
-	md["merged_into"] = tgt.ID.String()
+	md[MetaMergedInto] = tgt.ID.String()
 	md["merged_into_slug"] = tgt.Slug
 	md["merged_at"] = at.Format(time.RFC3339)
 	md["merge_id"] = mergeID.String()
+	if hq != nil {
+		md[MetaMergedIntoOutlet] = hq.String()
+	}
 	return tx.Tenant.UpdateOne(src).SetStatus(statusMerged).SetMetadata(md).Exec(ctx)
 }
 
