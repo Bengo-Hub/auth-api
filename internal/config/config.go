@@ -26,6 +26,7 @@ type Config struct {
 	DevOps        DevOpsConfig        `envPrefix:"DEVOPS_"`
 	Domains       DomainsConfig       `envPrefix:""`
 	Legal         LegalConfig         `envPrefix:"LEGAL_"`
+	Merge         MergeConfig         `envPrefix:"MERGE_"`
 	// InternalServiceKey is the shared platform service key: auth-api sends it on calls to other
 	// services and accepts it on its internal routes. It is the secret of the platform App that
 	// carries the internal_service_key scope.
@@ -64,6 +65,13 @@ type LegalConfig struct {
 	// MinNoticeDaysByType overrides it per type, as "TYPE=days,..." (for example
 	// "MARKETFLOW_AUTOPUBLISH_TERMS=30"). Empty: every type uses MinNoticeDays.
 	MinNoticeDaysByType string `env:"MIN_NOTICE_DAYS_BY_TYPE"`
+}
+
+// MergeConfig drives tenant merges (internal/modules/tenantmerge).
+type MergeConfig struct {
+	// StepTimeout is how long a service has to answer a merge step before the step counts as
+	// failed and the platform owner can retry it.
+	StepTimeout time.Duration `env:"STEP_TIMEOUT" envDefault:"30m"`
 }
 
 // DomainsConfig drives self-service tenant domains (internal/services/domains). All values come

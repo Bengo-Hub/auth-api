@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -63,6 +64,8 @@ type Service struct {
 	ent   *ent.Client
 	subs  SubscriptionLookup
 	roles RoleRanker
+	// stepTimeout is how long a service step may go unanswered before it counts as failed.
+	stepTimeout time.Duration
 }
 
 // New builds the service. A nil subs means T's plan cannot be checked, which blocks the merge.

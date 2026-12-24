@@ -35,7 +35,8 @@ const (
 // StepState is one step's record, kept so a merge can be resumed and its failures shown.
 type StepState struct {
 	Status    StepStatus `json:"status"`
-	Attempts  int        `json:"attempts"`
+	Attempts  int        `json:"attempts"` // requests sent to the service
+	Rows      int        `json:"rows,omitempty"`
 	LastError string     `json:"last_error,omitempty"`
 	UpdatedAt time.Time  `json:"updated_at"`
 }

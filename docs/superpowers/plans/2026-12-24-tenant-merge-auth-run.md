@@ -96,13 +96,19 @@ Built 2026-12-24, with these changes from the text above:
 - `MergeResultSubscriber` uses `QueueSubscribe` on `*.tenant.merge.completed` and `*.tenant.merge.failed`, with queue `auth-tenant-merge`. The payload is `{merge_id, service, rows, reason}`. A malformed payload is logged and dropped.
 - Config: `Merge.StepTimeout` from `MERGE_STEP_TIMEOUT`, default `30m`, in `internal/config`.
 
-- [ ] Write the tests:
+Built 2026-12-24, with these changes from the text above:
+- The merge row lock is the same `UPDATE` as the tenant lock in Task 2. `Status` only takes it when a step has expired, so a plain read changes nothing.
+- A step's `attempts` counts the requests sent: `Start` sets 1 for each service step, since its requested event is the first; `Retry` adds one. `StepState` gains `rows`.
+- A success that arrives after its step timed out still counts, and moves a merge needing attention on to completed (through `waiting_services`, as `CanMove` allows). The merge's `last_error` is the first failed step by name with its reason, cleared once nothing has failed.
+- The service is the payload's `service`, or the subject's first token. Added `TestSubscriberHandles`.
+
+- [x] Write the tests:
   - `TestRecordResultCompletes`: two steps both done give `completed`.
   - `TestRecordResultFailedThenRetry`: a failure gives `needs_attention`. A retry gives `waiting_services` and one new event. A late duplicate `completed` for a step already done changes nothing.
   - `TestStatusTimesOut`: a step 31 minutes old becomes failed.
   - `TestRecordResultIgnoresUnknown`.
   - `TestSubscriberParses`.
-- [ ] Implement, wire the subscriber in `app.go` next to `EtimsBranchSubscriber`, run the tests, and commit `feat(merge): service results, step timeout and retry`.
+- [x] Implement, wire the subscriber in `app.go` next to `EtimsBranchSubscriber`, run the tests, and commit `feat(merge): service results, step timeout and retry`.
 
 ### Task 4: endpoints and the merged-tenant lookup
 

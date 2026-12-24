@@ -61,6 +61,7 @@ type App struct {
 	outboxPublisher        *eventslib.OutboxPoller
 	subscriptionSubscriber *platformevents.SubscriptionSubscriber
 	etimsBranchSubscriber  *platformevents.EtimsBranchSubscriber
+	mergeResultSubscriber  *platformevents.MergeResultSubscriber
 	httpServer             *http.Server
 }
 
@@ -241,7 +242,8 @@ func New(ctx context.Context, cfg *config.Config, logger *zap.Logger) (*App, err
 	if subClient != nil {
 		mergeSubs = subClient
 	}
-	adminHandler.SetTenantMerges(tenantmerge.New(entClient, mergeSubs, adminHandler.MergeRoleRanker()))
+	tenantMerges := tenantmerge.New(entClient, mergeSubs, adminHandler.MergeRoleRanker()).WithStepTimeout(cfg.Merge.StepTimeout)
+	adminHandler.SetTenantMerges(tenantMerges)
 	go func() {
 		rctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 		defer cancel()
@@ -612,6 +614,16 @@ func New(ctx context.Context, cfg *config.Config, logger *zap.Logger) (*App, err
 		}
 	}
 
+	// Tenant merges: each service answers its merge step on <service>.tenant.merge.completed|failed.
+	var mergeResultSub *platformevents.MergeResultSubscriber
+	if natsConn != nil {
+		mergeResultSub = platformevents.NewMergeResultSubscriber(tenantMerges, logger)
+		if err := mergeResultSub.Start(natsConn); err != nil {
+			logger.Warn("failed to start tenant-merge subscriber", zap.Error(err))
+			mergeResultSub = nil
+		}
+	}
+
 	return &App{
 		cfg:                    cfg,
 		logger:                 logger,
@@ -622,6 +634,7 @@ func New(ctx context.Context, cfg *config.Config, logger *zap.Logger) (*App, err
 		outboxPublisher:        outboxPub,
 		subscriptionSubscriber: subSubscriber,
 		etimsBranchSubscriber:  etimsBranchSub,
+		mergeResultSubscriber:  mergeResultSub,
 		httpServer:             server,
 	}, nil
 }
@@ -650,6 +663,9 @@ func (a *App) Shutdown(ctx context.Context) error {
 	}
 	if a.etimsBranchSubscriber != nil {
 		a.etimsBranchSubscriber.Stop()
+	}
+	if a.mergeResultSubscriber != nil {
+		a.mergeResultSubscriber.Stop()
 	}
 	if a.outboxPublisher != nil {
 		a.outboxPublisher.Stop()

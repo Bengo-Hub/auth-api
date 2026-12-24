@@ -157,7 +157,8 @@ func (s *Service) moveAccount(ctx context.Context, tx *ent.Tx, in StartInput, r 
 	now := time.Now().UTC()
 	steps := map[string]mergestate.StepState{accountStep: {Status: mergestate.StepDone, Attempts: 1, UpdatedAt: now}}
 	for _, name := range r.Steps {
-		steps[name] = mergestate.StepState{Status: mergestate.StepPending, UpdatedAt: now}
+		// The requested event below is the first request each service gets.
+		steps[name] = mergestate.StepState{Status: mergestate.StepPending, Attempts: 1, UpdatedAt: now}
 	}
 	status := mergestate.Overall(steps)
 	if !mergestate.CanMove(mergestate.StatusRequested, mergestate.StatusMovingAccount) ||
@@ -183,11 +184,17 @@ func (s *Service) moveAccount(ctx context.Context, tx *ent.Tx, in StartInput, r 
 			return nil, err
 		}
 	}
-	if err := outbox.Write(ctx, tx.Client(), tgt.ID, MergeAggregate, m.ID, EventMergeRequested, tgt.Slug,
-		requestedPayload(m, r, moved)); err != nil {
+	if err := writeRequested(ctx, tx, m, r.Source, r.Target, moved, r.Steps); err != nil {
 		return nil, err
 	}
 	return m, nil
+}
+
+// writeRequested writes auth.tenant.merge.requested for the given steps, the event each service's
+// merge handler acts on.
+func writeRequested(ctx context.Context, tx *ent.Tx, m *ent.TenantMerge, src, tgt TenantRef, outlets []*ent.Outlet, steps []string) error {
+	return outbox.Write(ctx, tx.Client(), tgt.ID, MergeAggregate, m.ID, EventMergeRequested, tgt.Slug,
+		requestedPayload(m, src, tgt, outlets, steps))
 }
 
 // lockTenants holds both tenant rows to the end of the transaction, in id order so two merges of
@@ -364,25 +371,21 @@ func reportMap(r *Report) (map[string]any, error) {
 }
 
 // requestedPayload is what each service's merge handler reads. It never carries the tax PIN.
-func requestedPayload(m *ent.TenantMerge, r *Report, moved []*ent.Outlet) map[string]any {
+func requestedPayload(m *ent.TenantMerge, src, tgt TenantRef, moved []*ent.Outlet, names []string) map[string]any {
 	outlets := make([]map[string]any, 0, len(moved))
 	for _, o := range moved {
 		outlets = append(outlets, map[string]any{"id": o.ID.String(), "code": o.Code, "name": o.Name})
 	}
-	ticked := map[string]bool{}
-	for _, name := range m.Services {
-		ticked[name] = true
-	}
-	steps := make([]map[string]any, 0, len(r.Steps))
-	for _, name := range r.Steps {
-		steps = append(steps, map[string]any{"service": name, "history": ticked[name]})
+	steps := make([]map[string]any, 0, len(names))
+	for _, name := range names {
+		steps = append(steps, map[string]any{"service": name, "history": slices.Contains(m.Services, name)})
 	}
 	return map[string]any{
 		"merge_id":         m.ID.String(),
-		"source_tenant_id": r.Source.ID.String(),
-		"source_slug":      r.Source.Slug,
-		"target_tenant_id": r.Target.ID.String(),
-		"target_slug":      r.Target.Slug,
+		"source_tenant_id": src.ID.String(),
+		"source_slug":      src.Slug,
+		"target_tenant_id": tgt.ID.String(),
+		"target_slug":      tgt.Slug,
 		"outlets":          outlets,
 		"outlet_map":       m.OutletMap,
 		"steps":            steps,
