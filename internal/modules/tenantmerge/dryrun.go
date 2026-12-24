@@ -50,7 +50,13 @@ type SubscriptionLookup interface {
 type RoleRanker interface {
 	Rank(roles []string, platformStaff bool) int
 	PlatformStaff(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]bool, error)
+	// IsAdmin: the roles work across the whole tenant. MultiOutlet: they may work several outlets.
+	IsAdmin(roles []string) bool
+	MultiOutlet(roles []string) bool
 }
+
+// subscriptionsStep is the step every merge has: the target takes over the source's billing.
+const subscriptionsStep = "subscriptions"
 
 // Service runs tenant merges.
 type Service struct {
@@ -262,6 +268,9 @@ func (s *Service) planPeople(ctx context.Context, r *Report, src, tgt *ent.Tenan
 		if roles, ok := inTarget[m.UserID]; ok {
 			p.Action, p.TargetRoles = ActionGainOutlet, roles
 			p.RoleLower = s.roles.Rank(roles, staff[m.UserID]) < s.roles.Rank(m.Roles, staff[m.UserID])
+		} else {
+			// Joining with an admin role of the source makes them an admin of all of the target.
+			p.GainsTargetAdmin = s.roles.IsAdmin(m.Roles)
 		}
 		r.People = append(r.People, p)
 	}
@@ -292,8 +301,13 @@ func (s *Service) checkPlan(ctx context.Context, r *Report, src, tgt *ent.Tenant
 	if s.subs != nil {
 		srcSub, _ = s.subs.GetTenantSubscription(ctx, src.ID) // only marks services; no blocker
 	}
+	r.Steps = []string{subscriptionsStep}
 	for _, name := range HistoryServices {
-		r.Services = append(r.Services, ServiceScope{Name: name, Subscribed: subscribes(srcSub, name), Ticked: tick[name]})
+		sc := ServiceScope{Name: name, Subscribed: subscribes(srcSub, name), Ticked: tick[name]}
+		r.Services = append(r.Services, sc)
+		if sc.Subscribed {
+			r.Steps = append(r.Steps, name)
+		}
 	}
 	r.Plan.Exempt = tgt.SubscriptionExempt
 	if tgt.SubscriptionExempt {

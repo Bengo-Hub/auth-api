@@ -38,9 +38,9 @@
 **Interfaces:**
 - `PersonMove.GainsTargetAdmin bool` (JSON `gains_target_admin`): a person joining T whose S roles include an admin role becomes an admin of all of T. The flag is shown for the owner to see, and is not a blocker.
 - `Report.Steps []string` (JSON `steps`) lists the services that will be asked to move their part. These are subscriptions, then every `HistoryServices` entry S subscribes to. `ServiceScope.Ticked` only says whether that service also moves history.
-- Admin detection reuses `hasTenantAdminRole(roles)` through a new `RoleRanker` method, `IsAdmin(roles []string) bool`.
+- Admin detection reuses `hasTenantAdminRole(roles)` through a new `RoleRanker` method, `IsAdmin(roles []string) bool`. Task 2 also needs `MultiOutlet(roles []string) bool`, which is `holdsMultiOutletRole`. Both are added now.
 
-- [ ] Test `TestDryRunFlagsJoiningAdmin`: a new S member with roles `admin` gets `gains_target_admin`, and a cashier does not. Test `TestDryRunSteps`: S subscribes to treasury and marketflow, so `Steps` is `["subscriptions","marketflow","treasury"]`, in `HistoryServices` order after subscriptions.
+- [ ] Test `TestDryRunFlagsJoiningAdmin`: a new S member with roles `admin` gets `gains_target_admin`, and a cashier does not. Test `TestDryRunSteps`: S subscribes to treasury, marketflow and notifications, so `Steps` is `["subscriptions","treasury","marketflow","notifications"]`, in `HistoryServices` order after subscriptions.
 - [ ] Implement, run `go test ./internal/modules/tenantmerge/`, and commit `feat(merge): flag joining admins and list the services asked to move`.
 
 ### Task 2: `Start`, the account move

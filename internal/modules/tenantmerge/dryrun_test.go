@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -90,6 +91,49 @@ func (f fakeRanks) PlatformStaff(context.Context, []uuid.UUID) (map[uuid.UUID]bo
 		return map[uuid.UUID]bool{}, nil
 	}
 	return f.staff, nil
+}
+
+// IsAdmin and MultiOutlet follow member_roles.go: admin and superuser are tenant-wide, a manager
+// may work several outlets.
+func (fakeRanks) IsAdmin(roles []string) bool {
+	return slices.Contains(roles, "admin") || slices.Contains(roles, "superuser")
+}
+
+func (fakeRanks) MultiOutlet(roles []string) bool { return slices.Contains(roles, "manager") }
+
+func TestDryRunFlagsJoiningAdmin(t *testing.T) {
+	ctx := context.Background()
+	f := seedNook(t)
+	boss := f.c.User.Create().SetEmail("boss@nook.test").SaveX(ctx)
+	cook := f.c.User.Create().SetEmail("cook@nook.test").SaveX(ctx)
+	f.c.TenantMembership.Create().SetUserID(boss.ID).SetTenantID(f.nook.ID).SetRoles([]string{"admin"}).SetStatus("active").ExecX(ctx)
+	f.c.TenantMembership.Create().SetUserID(cook.ID).SetTenantID(f.nook.ID).SetRoles([]string{"cashier"}).SetStatus("active").ExecX(ctx)
+	people := map[uuid.UUID]PersonMove{}
+	for _, p := range f.run(t).People {
+		people[p.UserID] = p
+	}
+	if p := people[boss.ID]; p.Action != ActionJoin || !p.GainsTargetAdmin {
+		t.Fatalf("a joining admin must be flagged: %+v", p)
+	}
+	if p := people[cook.ID]; p.GainsTargetAdmin {
+		t.Fatalf("a cashier is not an admin: %+v", p)
+	}
+	if p := people[f.anthony.ID]; p.GainsTargetAdmin {
+		t.Fatalf("someone already in the target keeps the target's roles: %+v", p)
+	}
+}
+
+func TestDryRunSteps(t *testing.T) {
+	f := seedNook(t)
+	got := f.run(t).Steps
+	want := []string{"subscriptions", "treasury", "marketflow", "notifications"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("steps = %v, want %v", got, want)
+	}
+	f.subs.subs[f.nook.ID].ActiveProducts = nil
+	if got := f.run(t).Steps; !slices.Equal(got, []string{"subscriptions"}) {
+		t.Fatalf("steps = %v, want only subscriptions", got)
+	}
 }
 
 type nookFixture struct {

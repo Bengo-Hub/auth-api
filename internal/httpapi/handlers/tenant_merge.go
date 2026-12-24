@@ -32,6 +32,10 @@ func (m mergeRoleRanker) PlatformStaff(ctx context.Context, ids []uuid.UUID) (ma
 	return m.h.platformStaffSet(ctx, ids)
 }
 
+func (mergeRoleRanker) IsAdmin(roles []string) bool { return hasTenantAdminRole(roles) }
+
+func (mergeRoleRanker) MultiOutlet(roles []string) bool { return holdsMultiOutletRole(roles) }
+
 // PreviewTenantMerge is the dry run of merging the {tenant_id} business into another as one more
 // of its outlets. Platform owners only; it changes nothing but records who looked.
 // GET /api/v1/admin/tenants/{tenant_id}/merge/preview?into=<tenant id or slug>&services=treasury,marketflow

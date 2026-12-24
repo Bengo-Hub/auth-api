@@ -17,8 +17,11 @@ type Report struct {
 	Plan     PlanCheck      `json:"plan"`
 	TaxPIN   TaxPINCheck    `json:"tax_pin"`
 	Services []ServiceScope `json:"services"`
-	Blockers []Blocker      `json:"blockers"`
-	CanMerge bool           `json:"can_merge"`
+	// Steps are the services asked to move their part: subscriptions, then each service the
+	// source subscribes to. The merge waits for exactly these (spec, "Scope of the first merge").
+	Steps    []string  `json:"steps"`
+	Blockers []Blocker `json:"blockers"`
+	CanMerge bool      `json:"can_merge"`
 }
 
 // TenantRef names a tenant in the report.
@@ -56,6 +59,9 @@ type PersonMove struct {
 	// RoleLower flags a person whose role in the target ranks below their role in the source. It
 	// is shown for the owner to raise by hand, never changed by the merge (owner, 2026-12-19).
 	RoleLower bool `json:"role_lower"`
+	// GainsTargetAdmin flags a person joining with an admin role of the source, who becomes an
+	// admin of all of the target. Shown for the owner to check, not a blocker.
+	GainsTargetAdmin bool `json:"gains_target_admin"`
 }
 
 // AccountCounts are the source's sign-in records the account move re-points to the target.
