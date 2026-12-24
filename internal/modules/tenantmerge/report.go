@@ -35,6 +35,7 @@ type TenantRef struct {
 type OutletMove struct {
 	SourceOutletID uuid.UUID `json:"source_outlet_id"`
 	SourceCode     string    `json:"source_code"`
+	SourceHQ       bool      `json:"source_hq"`
 	Code           string    `json:"code"`
 	CodeChanged    bool      `json:"code_changed"`
 	Name           string    `json:"name"`
@@ -70,6 +71,9 @@ type AccountCounts struct {
 	OAuthClients       int `json:"oauth_clients"`
 	IntegrationConfigs int `json:"integration_configs"`
 	Domains            int `json:"domains"`
+	// IntegrationsKept names the source's integrations the target already has its own of. The
+	// target's copy wins and the source's stays with the merged-away business.
+	IntegrationsKept []string `json:"integrations_kept"`
 }
 
 // PlanCheck is whether the target's plan has room for the source's outlets.

@@ -107,7 +107,7 @@ func (s *Service) DryRun(ctx context.Context, sourceID, targetID uuid.UUID, tick
 	if err := s.planPeople(ctx, r, src, tgt); err != nil {
 		return nil, err
 	}
-	if err := s.countAccount(ctx, r, src); err != nil {
+	if err := s.countAccount(ctx, r, src, tgt); err != nil {
 		return nil, err
 	}
 	s.checkPlan(ctx, r, src, tgt, tick)
@@ -208,8 +208,6 @@ func (s *Service) planOutlets(ctx context.Context, r *Report, src, tgt *ent.Tena
 	for _, c := range tgtCodes {
 		taken[strings.ToUpper(c)] = true
 	}
-	brand := outletbrand.FromTenant(src)
-	brand.Sender = outletbrand.SenderOwn
 	base := strings.ToUpper(src.Slug)
 	for _, o := range srcOutlets {
 		code := o.Code
@@ -224,7 +222,10 @@ func (s *Service) planOutlets(ctx context.Context, r *Report, src, tgt *ent.Tena
 		if o.IsHq {
 			name = src.Name
 		}
-		r.Outlets = append(r.Outlets, OutletMove{SourceOutletID: o.ID, SourceCode: o.Code, Code: code,
+		// The look the outlet had in the source: its own brand fields over the source's.
+		brand := outletbrand.Effective(src, o.Metadata)
+		brand.Sender = outletbrand.SenderOwn
+		r.Outlets = append(r.Outlets, OutletMove{SourceOutletID: o.ID, SourceCode: o.Code, SourceHQ: o.IsHq, Code: code,
 			CodeChanged: code != o.Code, Name: name, Sender: outletbrand.SenderOwn, Brand: brand})
 	}
 	r.Plan.Adding = len(srcOutlets)
@@ -278,7 +279,7 @@ func (s *Service) planPeople(ctx context.Context, r *Report, src, tgt *ent.Tenan
 }
 
 // countAccount counts the source's sign-in records the account move re-points to the target.
-func (s *Service) countAccount(ctx context.Context, r *Report, src *ent.Tenant) error {
+func (s *Service) countAccount(ctx context.Context, r *Report, src, tgt *ent.Tenant) error {
 	var err error
 	if r.Account.Apps, err = s.ent.App.Query().Where(app.TenantID(src.ID)).Count(ctx); err != nil {
 		return err
@@ -289,8 +290,28 @@ func (s *Service) countAccount(ctx context.Context, r *Report, src *ent.Tenant) 
 	if r.Account.IntegrationConfigs, err = s.ent.IntegrationConfig.Query().Where(integrationconfig.TenantID(src.ID)).Count(ctx); err != nil {
 		return err
 	}
+	if r.Account.IntegrationsKept, err = s.integrationsKept(ctx, src.ID, tgt.ID); err != nil {
+		return err
+	}
 	r.Account.Domains, err = s.ent.TenantDomain.Query().Where(tenantdomain.TenantID(src.ID)).Count(ctx)
 	return err
+}
+
+// integrationsKept lists the source's integration names the target already has. An integration
+// is unique per tenant and name, so those stay with the source.
+func (s *Service) integrationsKept(ctx context.Context, srcID, tgtID uuid.UUID) ([]string, error) {
+	names, err := s.ent.IntegrationConfig.Query().Where(integrationconfig.TenantID(srcID)).
+		Select(integrationconfig.FieldName).Strings(ctx)
+	if err != nil || len(names) == 0 {
+		return []string{}, err
+	}
+	kept, err := s.ent.IntegrationConfig.Query().
+		Where(integrationconfig.TenantID(tgtID), integrationconfig.NameIn(names...)).
+		Order(ent.Asc(integrationconfig.FieldName)).Select(integrationconfig.FieldName).Strings(ctx)
+	if kept == nil {
+		kept = []string{}
+	}
+	return kept, err
 }
 
 // checkPlan checks the target's plan has room for the source's outlets, and which services the
@@ -325,10 +346,16 @@ func (s *Service) checkPlan(ctx context.Context, r *Report, src, tgt *ent.Tenant
 	}
 	r.Plan.PlanCode = sub.PlanCode
 	r.Plan.Limit = sub.Limits["max_outlets"]
-	r.Plan.Room = r.Plan.Limit <= 0 || r.Plan.TargetOutlets+r.Plan.Adding <= r.Plan.Limit
+	r.checkRoom(tgt.Name)
+}
+
+// checkRoom blocks a merge that would take the target past its plan's outlet limit. An exempt
+// target, or a plan with no limit, always has room.
+func (r *Report) checkRoom(target string) {
+	r.Plan.Room = r.Plan.Exempt || r.Plan.Limit <= 0 || r.Plan.TargetOutlets+r.Plan.Adding <= r.Plan.Limit
 	if !r.Plan.Room {
 		r.block(BlockPlanNoRoom, fmt.Sprintf("%s's plan allows %d outlets; it has %d and the merge adds %d. Upgrade its plan first.",
-			tgt.Name, r.Plan.Limit, r.Plan.TargetOutlets, r.Plan.Adding))
+			target, r.Plan.Limit, r.Plan.TargetOutlets, r.Plan.Adding))
 	}
 }
 

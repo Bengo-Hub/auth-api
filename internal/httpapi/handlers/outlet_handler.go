@@ -15,6 +15,7 @@ import (
 	"github.com/bengobox/auth-api/internal/ent/tenantmembership"
 	authmiddleware "github.com/bengobox/auth-api/internal/httpapi/middleware"
 	"github.com/bengobox/auth-api/internal/platform/outbox"
+	"github.com/bengobox/auth-api/internal/platform/outletevent"
 	"github.com/bengobox/auth-api/internal/services/outletbrand"
 	"github.com/bengobox/auth-api/internal/services/usecase"
 	"github.com/bengobox/auth-api/internal/token"
@@ -224,35 +225,8 @@ func restrictFacilityTypeMetadata(isPlatformOwnerCaller bool, metadata map[strin
 	}
 }
 
-// withOutletContacts merges the location/contact payload keys into an outlet event payload so
-// downstream mirrors (pos receipts, inventory) stay in sync: the physical address/location and
-// the freeform metadata — notably metadata.contact_phones, a list of {label, value} pairs
-// (e.g. {label:"MTN", value:"+256782323113"}) printed on receipts as the "Mobile:" line. It also
-// carries the outlet's effective brand (its own metadata.brand, the tenant's t for the rest) so
-// services cache it the way they cache the tenant brand.
-func withOutletContacts(data map[string]any, t *ent.Tenant, o *ent.Outlet) map[string]any {
-	data["brand"] = outletbrand.Effective(t, o.Metadata).Map()
-	if o.Address != nil && *o.Address != "" {
-		data["address"] = *o.Address
-	}
-	if lat, lng := outletPin(o.Metadata); lat != nil && lng != nil {
-		data["latitude"], data["longitude"] = *lat, *lng
-	}
-	if len(o.Metadata) > 0 {
-		data["metadata"] = o.Metadata
-	}
-	return data
-}
-
 // outletPin reads the outlet's map pin from metadata.
-func outletPin(md map[string]any) (*float64, *float64) {
-	lat, ok1 := md["latitude"].(float64)
-	lng, ok2 := md["longitude"].(float64)
-	if !ok1 || !ok2 {
-		return nil, nil
-	}
-	return &lat, &lng
-}
+func outletPin(md map[string]any) (*float64, *float64) { return outletevent.Pin(md) }
 
 // applyOutletPin merges the request's pin into the metadata that will be stored. The
 // pin survives a metadata replace that does not mention it, and a request pin wins.
@@ -376,17 +350,7 @@ func (h *OutletHandler) ensureHQOutlet(ctx context.Context, t *ent.Tenant) ([]*e
 	}
 
 	// Emit auth.outlet.created so inventory/pos/library/treasury mirror the SAME UUID.
-	h.publishOutletEvent(ctx, t.ID, created.ID, "created", withOutletContacts(map[string]any{
-		"outlet_id":           created.ID.String(),
-		"tenant_id":           t.ID.String(),
-		"tenant_slug":         t.Slug,
-		"code":                created.Code,
-		"name":                created.Name,
-		"use_case":            created.UseCase,
-		"is_hq":               created.IsHq,
-		"status":              created.Status,
-		"applicable_services": usecase.ApplicableServices(created.UseCase),
-	}, t, created))
+	h.publishOutletEvent(ctx, t.ID, created.ID, "created", outletevent.Data(t, created))
 	h.logger.Info("auto-provisioned default HQ outlet for tenant with none",
 		zap.String("tenant_slug", t.Slug),
 		zap.String("outlet_id", created.ID.String()))
@@ -541,16 +505,7 @@ func (h *OutletHandler) CreateOutlet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.publishOutletEvent(r.Context(), t.ID, o.ID, "created", withOutletContacts(map[string]any{
-		"outlet_id":           o.ID.String(),
-		"tenant_id":           t.ID.String(),
-		"tenant_slug":         t.Slug,
-		"code":                o.Code,
-		"name":                o.Name,
-		"use_case":            o.UseCase,
-		"is_hq":               o.IsHq,
-		"applicable_services": usecase.ApplicableServices(o.UseCase),
-	}, t, o))
+	h.publishOutletEvent(r.Context(), t.ID, o.ID, "created", outletevent.Data(t, o))
 
 	writeJSON(w, http.StatusCreated, outletToResponse(t, o))
 }
@@ -655,17 +610,7 @@ func (h *OutletHandler) UpdateOutlet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.publishOutletEvent(r.Context(), t.ID, o.ID, "updated", withOutletContacts(map[string]any{
-		"outlet_id":           o.ID.String(),
-		"tenant_id":           t.ID.String(),
-		"tenant_slug":         t.Slug,
-		"code":                o.Code,
-		"name":                o.Name,
-		"use_case":            o.UseCase,
-		"is_hq":               o.IsHq,
-		"status":              o.Status,
-		"applicable_services": usecase.ApplicableServices(o.UseCase),
-	}, t, o))
+	h.publishOutletEvent(r.Context(), t.ID, o.ID, "updated", outletevent.Data(t, o))
 
 	writeJSON(w, http.StatusOK, outletToResponse(t, o))
 }
@@ -925,17 +870,7 @@ func (h *OutletHandler) RepublishOutletEvents(w http.ResponseWriter, r *http.Req
 		if o.Status == "archived" {
 			eventType = "archived"
 		}
-		h.publishOutletEvent(r.Context(), t.ID, o.ID, eventType, withOutletContacts(map[string]any{
-			"outlet_id":           o.ID.String(),
-			"tenant_id":           t.ID.String(),
-			"tenant_slug":         t.Slug,
-			"code":                o.Code,
-			"name":                o.Name,
-			"use_case":            o.UseCase,
-			"is_hq":               o.IsHq,
-			"status":              o.Status,
-			"applicable_services": usecase.ApplicableServices(o.UseCase),
-		}, t, o))
+		h.publishOutletEvent(r.Context(), t.ID, o.ID, eventType, outletevent.Data(t, o))
 		count++
 	}
 

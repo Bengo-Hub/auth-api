@@ -68,14 +68,22 @@ Rules the tests pin:
 - **Merge row.** The status goes `requested`, then `moving_account`, then `waiting_services`, or `completed` when `Steps` is empty. It holds `report`, `services`, `outlet_map` and `steps` (`account` done, each service `pending`). Audit `auth.tenant_merge.started`.
 - **Concurrency.** The transaction starts with `SELECT ... FOR UPDATE` on S's tenant row (`tx.Tenant.Query().Where(tenant.ID(S)).ForUpdate().Only`), then re-checks for an open merge.
 
-- [ ] Write the tests:
+Built 2026-12-24, with these changes from the text above:
+- The lock is an `UPDATE` of `updated_at` on both tenant rows, in id order, not `ForUpdate()`. This repo's ent is generated without `sql/lock`, and turning it on rewrites every query builder for one lock. Postgres holds the update's row lock to the end of the transaction, the same as `FOR UPDATE`, and the id order keeps a merge of A into B and one of B into A from deadlocking. Under the lock the start reads the tenants again and re-runs the tenant checks, the outlet plan, the people plan and the room check.
+- The `auth.tenant` `updated` event for S is not written by `Start`. The handler sends it after the commit through `publishTenantLifecycleEvent` (Task 4), which already builds the full payload treasury reads, with `merged_into` added. So the rule is that the merge's own events never carry the tax PIN; the tenant event carries it as it always has.
+- An integration is unique per tenant and name, so one T already has stays with S. The dry run lists those names in `account.integrations_kept`.
+- A moved outlet's brand is `outletbrand.Effective(S, outlet metadata)`, so an outlet that had its own brand fields in S keeps them. `OutletMove` gains `source_hq`, and with no HQ flagged the oldest outlet takes S's domains.
+- A joiner with a multi-outlet role keeps the outlet ids they had in S (the ids did not change); only one tenant-wide in S is limited to all the moved outlets.
+- `TestStartPrimaryTenant` is part of `TestStartMovesTheAccount`. Added `TestStartKeepsTargetIntegration` and `TestStartNoHQDomainOutlet`.
+
+- [x] Write the tests:
   - `TestStartMovesTheAccount`, on the Nook fixture with both PINs set. It covers every rule above, the three event kinds in the outbox, and S's outlet keeping its `contact_phones`.
   - `TestStartRefusesBlockedOrMistyped`: a missing PIN gives `ErrBlocked` and nothing changed. `confirm_slug: "urban-loft"` gives `ErrConfirmMismatch`.
   - `TestStartTwiceStartsOnce`: two goroutines start, one wins, and the other gets `ErrBlocked` with `merge_open`.
   - `TestStartMemberOutlets`: a limited manager in T gains the outlet, while an unlimited manager and an admin do not change.
   - `TestStartPrimaryTenant`.
-- [ ] Implement `start.go` and `internal/platform/outletevent`, and switch the outlet handler to `outletevent.Data`.
-- [ ] Run `go test ./internal/modules/tenantmerge/ ./internal/httpapi/handlers/ -run 'Start|Outlet'` (build slot), then commit `feat(merge): the account move in one transaction`.
+- [x] Implement `start.go` and `internal/platform/outletevent`, and switch the outlet handler to `outletevent.Data`.
+- [x] Run `go test ./internal/modules/tenantmerge/ ./internal/httpapi/handlers/ -run 'Start|Outlet'` (build slot), then commit `feat(merge): the account move in one transaction`.
 
 ### Task 3: results from the services, the timeout, retry
 
