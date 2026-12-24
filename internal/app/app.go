@@ -25,6 +25,7 @@ import (
 	httpmiddleware "github.com/bengobox/auth-api/internal/httpapi/middleware"
 	"github.com/bengobox/auth-api/internal/memberkind"
 	"github.com/bengobox/auth-api/internal/modules/tenantbackup"
+	"github.com/bengobox/auth-api/internal/modules/tenantmerge"
 	"github.com/bengobox/auth-api/internal/password"
 	platformevents "github.com/bengobox/auth-api/internal/platform/events"
 	"github.com/bengobox/auth-api/internal/platform/outbox"
@@ -234,6 +235,13 @@ func New(ctx context.Context, cfg *config.Config, logger *zap.Logger) (*App, err
 	// one zip per tenant on the private bucket, only the newest kept.
 	adminHandler.SetTenantBackups(tenantbackup.New(sqlDB, mediaStore,
 		tenantbackup.ParseServices(cfg.Backup.TenantServices), subClient, cfg.InternalServiceKey, logger))
+	// Tenant merges (platform owners): one business becomes an outlet of another. Without a
+	// subscriptions client the dry run cannot check the target's plan and blocks the merge.
+	var mergeSubs tenantmerge.SubscriptionLookup
+	if subClient != nil {
+		mergeSubs = subClient
+	}
+	adminHandler.SetTenantMerges(tenantmerge.New(entClient, mergeSubs, adminHandler.MergeRoleRanker()))
 	go func() {
 		rctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 		defer cancel()
@@ -488,6 +496,7 @@ func New(ctx context.Context, cfg *config.Config, logger *zap.Logger) (*App, err
 			AdminStartTenantBackup:             adminHandler.StartTenantBackup,
 			AdminDownloadTenantBackup:          adminHandler.DownloadTenantBackup,
 			AdminBackupServices:                adminHandler.BackupServices,
+			PreviewTenantMerge:                 adminHandler.PreviewTenantMerge,
 			AdminCreateClient:                  adminHandler.CreateClient,
 			AdminListClients:                   adminHandler.ListClients,
 			AdminGetClient:                     adminHandler.GetClient,

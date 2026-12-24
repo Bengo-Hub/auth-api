@@ -142,10 +142,12 @@ type AuthHandlers struct {
 	AdminRejectTenant                                  http.HandlerFunc
 	AdminProvisionTenantOAuthRedirects                 http.HandlerFunc
 	// Tenant backups (SSO client area): newest backup + download link, and start a new one.
-	AdminGetTenantBackup         http.HandlerFunc
-	AdminStartTenantBackup       http.HandlerFunc
-	AdminDownloadTenantBackup    http.HandlerFunc
-	AdminBackupServices          http.HandlerFunc
+	AdminGetTenantBackup      http.HandlerFunc
+	AdminStartTenantBackup    http.HandlerFunc
+	AdminDownloadTenantBackup http.HandlerFunc
+	AdminBackupServices       http.HandlerFunc
+	// Tenant merge (platform owners): the dry run of merging one business into another.
+	PreviewTenantMerge           http.HandlerFunc
 	AdminCreateClient            http.HandlerFunc
 	AdminListClients             http.HandlerFunc
 	AdminGetClient               http.HandlerFunc
@@ -631,6 +633,9 @@ func NewRouter(deps RouterDeps) http.Handler {
 						r.Post("/backup", deps.AuthHandlers.AdminStartTenantBackup)
 						r.Get("/backup/download", deps.AuthHandlers.AdminDownloadTenantBackup)
 						r.Get("/backup/services", deps.AuthHandlers.AdminBackupServices)
+					}
+					if deps.AuthHandlers.PreviewTenantMerge != nil {
+						r.Get("/merge/preview", deps.AuthHandlers.PreviewTenantMerge)
 					}
 					if deps.AuthHandlers.GetOrgSwitcherMembers != nil {
 						r.Get("/org-switcher-members", deps.AuthHandlers.GetOrgSwitcherMembers)

@@ -28,6 +28,7 @@ import (
 	authmiddleware "github.com/bengobox/auth-api/internal/httpapi/middleware"
 	"github.com/bengobox/auth-api/internal/memberkind"
 	"github.com/bengobox/auth-api/internal/modules/tenantbackup"
+	"github.com/bengobox/auth-api/internal/modules/tenantmerge"
 	"github.com/bengobox/auth-api/internal/password"
 	"github.com/bengobox/auth-api/internal/pkg/imageutil"
 	"github.com/bengobox/auth-api/internal/services/access"
@@ -61,6 +62,7 @@ type AdminHandler struct {
 	tenantCache *redis.Client
 	// tenantBackups builds tenant backups from every service's export (tenant_backup.go).
 	tenantBackups *tenantbackup.Service
+	tenantMerges  *tenantmerge.Service
 	// access decides members' services (member service assignment, S2S ?service= filter).
 	access *access.Resolver
 	// db is the raw handle for the schema-driven tenant purge (tenant_purge.go).
