@@ -271,3 +271,21 @@ its own database; only its platform records move.
 6. the-nook: outlet setting and the outlet on every platform call.
 7. auth-ui: the merge wizard and the outlet brand editor.
 8. Production dry run; the owner confirms; the run.
+
+## Update 2026-12-24: who runs The Nook after the merge
+
+The owner answered the two role questions from the production dry run (relayed by the broadcast
+session, 2026-12-24):
+
+1. Taka is now the owner of Urban Loft: her urban-loft membership was raised to `admin` and
+   `superuser`, with the owner's approval. She keeps that role through the merge, so the dry run no
+   longer flags her. Urban Loft's only other superuser is platform staff.
+2. The Nook's shared business login joins Urban Loft limited to The Nook's outlet, never as
+   superuser. An admin in auth always works the whole organisation, so the only role limited to
+   one outlet that also runs it is `manager`.
+
+I made the second answer the rule for every merge, because running the merged business should never
+mean running the parent too. A newcomer whose roles in S include `admin` or `superuser` joins T as
+`manager` of the moved outlets, with S's HQ as their home outlet. Their other roles stay. The dry run
+shows each newcomer's `target_roles` and flags this case as `admin_limited`. The owner can raise
+anyone by hand after the merge. Someone already in T keeps T's roles, as before.

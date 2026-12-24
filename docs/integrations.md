@@ -871,7 +871,10 @@ One business (S) becomes an outlet of another (T). Design:
   - People: someone already in T keeps their T roles, and gains the moved outlets only if those
     roles limit them to some outlets. Someone new joins with their S roles, keeping their home
     outlet (or S's HQ) for a floor role and their outlets (or all the moved ones) for a
-    multi-outlet role. S memberships become `merged`, and a `primary_tenant_id` of S becomes T.
+    multi-outlet role. An `admin` or `superuser` of S joins as `manager` of the moved outlets,
+    never tenant-wide in T (owner, 2026-12-24); the dry run shows `target_roles` and
+    `admin_limited` for them. S memberships become `merged`, and a `primary_tenant_id` of S
+    becomes T.
   - S's apps, integrations (except `integrations_kept`), OAuth clients and domains move to T. A
     domain that served all of S now serves S's HQ outlet.
   - S gets status `merged` and metadata `merged_into`, `merged_into_slug`, `merged_into_outlet_id`,

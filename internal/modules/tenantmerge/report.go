@@ -60,9 +60,10 @@ type PersonMove struct {
 	// RoleLower flags a person whose role in the target ranks below their role in the source. It
 	// is shown for the owner to raise by hand, never changed by the merge (owner, 2026-12-19).
 	RoleLower bool `json:"role_lower"`
-	// GainsTargetAdmin flags a person joining with an admin role of the source, who becomes an
-	// admin of all of the target. Shown for the owner to check, not a blocker.
-	GainsTargetAdmin bool `json:"gains_target_admin"`
+	// AdminLimited flags a person who ran the source and joins the target as a manager of the
+	// moved outlets only, never an admin of all of it (owner, 2026-12-24). TargetRoles shows the
+	// roles they get. The owner can raise them by hand after the merge.
+	AdminLimited bool `json:"admin_limited"`
 }
 
 // AccountCounts are the source's sign-in records the account move re-points to the target.

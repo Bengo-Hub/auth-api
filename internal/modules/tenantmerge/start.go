@@ -250,8 +250,9 @@ func moveOutlets(ctx context.Context, tx *ent.Tx, tgt *ent.Tenant, plan []Outlet
 
 // movePeople brings the source's active members into the target. Someone already in the target
 // keeps their roles there; if those limit them to some outlets, they gain the moved ones. Someone
-// new joins with their source roles: a single-outlet role keeps its home outlet (or the source's
-// HQ), a multi-outlet role keeps its outlets (or all the moved ones), an admin is tenant-wide.
+// new joins with their source roles (JoinRoles): a single-outlet role keeps its home outlet (or
+// the source's HQ), a multi-outlet role keeps its outlets (or all the moved ones), and an admin of
+// the source becomes a manager of the moved outlets.
 func (s *Service) movePeople(ctx context.Context, tx *ent.Tx, src, tgt *ent.Tenant, moved []string, hq *uuid.UUID) error {
 	members, err := tx.TenantMembership.Query().
 		Where(tenantmembership.TenantID(src.ID), tenantmembership.Status("active")).All(ctx)
@@ -287,18 +288,23 @@ func (s *Service) movePeople(ctx context.Context, tx *ent.Tx, src, tgt *ent.Tena
 		if inTarget[m.UserID] {
 			continue
 		}
-		c := tx.TenantMembership.Create().SetUserID(m.UserID).SetTenantID(tgt.ID).SetRoles(m.Roles).SetStatus("active")
+		roles := s.roles.JoinRoles(m.Roles)
+		c := tx.TenantMembership.Create().SetUserID(m.UserID).SetTenantID(tgt.ID).SetRoles(roles).SetStatus("active")
 		if m.Services != nil {
 			c.SetServices(m.Services)
 		}
 		switch {
-		case s.roles.IsAdmin(m.Roles):
-		case s.roles.MultiOutlet(m.Roles):
+		case s.roles.IsAdmin(roles):
+		case s.roles.MultiOutlet(roles):
 			limit := m.OutletIds // the outlets kept their ids
-			if len(limit) == 0 {
-				limit = moved
+			if len(limit) == 0 || s.roles.IsAdmin(m.Roles) {
+				limit = moved // an admin's outlets in the source are all of them
 			}
-			c.SetOutletIds(limit).SetNillableOutletID(m.OutletID)
+			home := m.OutletID
+			if home == nil {
+				home = hq
+			}
+			c.SetOutletIds(limit).SetNillableOutletID(home)
 		case m.OutletID != nil:
 			c.SetOutletID(*m.OutletID)
 		default:

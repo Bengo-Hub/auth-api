@@ -194,6 +194,9 @@ func TestStartMemberOutlets(t *testing.T) {
 	c.TenantMembership.Create().SetUserID(open.ID).SetTenantID(f.loft.ID).SetRoles([]string{"manager"}).SetStatus("active").ExecX(ctx)
 	c.TenantMembership.Create().SetUserID(cook.ID).SetTenantID(f.nook.ID).SetRoles([]string{"cashier"}).
 		SetOutletID(f.nookMain.ID).SetStatus("active").ExecX(ctx)
+	desk := c.User.Create().SetEmail("desk@nook.test").SaveX(ctx)
+	c.TenantMembership.Create().SetUserID(desk.ID).SetTenantID(f.nook.ID).SetRoles([]string{"superuser", "admin"}).
+		SetStatus("active").ExecX(ctx)
 
 	if _, _, err := f.start(t, "the-nook"); err != nil {
 		t.Fatal(err)
@@ -212,6 +215,11 @@ func TestStartMemberOutlets(t *testing.T) {
 	}
 	if got := in(cook); got.OutletID == nil || *got.OutletID != f.nookMain.ID || !slices.Equal(got.Roles, []string{"cashier"}) {
 		t.Fatalf("a joining cashier works the moved outlet with their roles, got %+v", got)
+	}
+	nookMain := f.nookMain.ID.String()
+	if got := in(desk); !slices.Equal(got.Roles, []string{"manager"}) || !slices.Equal(got.OutletIds, []string{nookMain}) ||
+		got.OutletID == nil || *got.OutletID != f.nookMain.ID {
+		t.Fatalf("the source's superuser joins as manager of the moved outlet only, got %+v", got)
 	}
 }
 

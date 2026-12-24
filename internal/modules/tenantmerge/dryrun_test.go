@@ -101,7 +101,21 @@ func (fakeRanks) IsAdmin(roles []string) bool {
 
 func (fakeRanks) MultiOutlet(roles []string) bool { return slices.Contains(roles, "manager") }
 
-func TestDryRunFlagsJoiningAdmin(t *testing.T) {
+// JoinRoles follows handlers.mergeJoinRoles: admin and superuser become one manager role.
+func (r fakeRanks) JoinRoles(roles []string) []string {
+	out := []string{}
+	for _, role := range roles {
+		if r.IsAdmin([]string{role}) {
+			role = "manager"
+		}
+		if !slices.Contains(out, role) {
+			out = append(out, role)
+		}
+	}
+	return out
+}
+
+func TestDryRunLimitsJoiningAdmin(t *testing.T) {
 	ctx := context.Background()
 	f := seedNook(t)
 	boss := f.c.User.Create().SetEmail("boss@nook.test").SaveX(ctx)
@@ -112,13 +126,13 @@ func TestDryRunFlagsJoiningAdmin(t *testing.T) {
 	for _, p := range f.run(t).People {
 		people[p.UserID] = p
 	}
-	if p := people[boss.ID]; p.Action != ActionJoin || !p.GainsTargetAdmin {
-		t.Fatalf("a joining admin must be flagged: %+v", p)
+	if p := people[boss.ID]; p.Action != ActionJoin || !p.AdminLimited || !slices.Equal(p.TargetRoles, []string{"manager"}) {
+		t.Fatalf("a joining admin must join as a manager, flagged: %+v", p)
 	}
-	if p := people[cook.ID]; p.GainsTargetAdmin {
-		t.Fatalf("a cashier is not an admin: %+v", p)
+	if p := people[cook.ID]; p.AdminLimited || !slices.Equal(p.TargetRoles, []string{"cashier"}) {
+		t.Fatalf("a cashier joins as a cashier: %+v", p)
 	}
-	if p := people[f.anthony.ID]; p.GainsTargetAdmin {
+	if p := people[f.anthony.ID]; p.AdminLimited {
 		t.Fatalf("someone already in the target keeps the target's roles: %+v", p)
 	}
 }

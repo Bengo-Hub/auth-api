@@ -38,6 +38,26 @@ func (mergeRoleRanker) IsAdmin(roles []string) bool { return hasTenantAdminRole(
 
 func (mergeRoleRanker) MultiOutlet(roles []string) bool { return holdsMultiOutletRole(roles) }
 
+func (mergeRoleRanker) JoinRoles(roles []string) []string { return mergeJoinRoles(roles) }
+
+// mergeJoinRoles swaps a merged business's admin and superuser roles for manager, once, and keeps
+// every other role.
+func mergeJoinRoles(roles []string) []string {
+	out := make([]string, 0, len(roles))
+	manager := false
+	for _, r := range roles {
+		if isTenantAdminRole(r) || r == "manager" {
+			if !manager {
+				out = append(out, "manager")
+				manager = true
+			}
+			continue
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
 // PreviewTenantMerge is the dry run of merging the {tenant_id} business into another as one more
 // of its outlets. Platform owners only; it changes nothing but records who looked.
 // GET /api/v1/admin/tenants/{tenant_id}/merge/preview?into=<tenant id or slug>&services=treasury,marketflow

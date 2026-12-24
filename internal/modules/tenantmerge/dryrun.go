@@ -54,6 +54,10 @@ type RoleRanker interface {
 	// IsAdmin: the roles work across the whole tenant. MultiOutlet: they may work several outlets.
 	IsAdmin(roles []string) bool
 	MultiOutlet(roles []string) bool
+	// JoinRoles are the roles a newcomer from the source gets in the target. Running the source
+	// never makes them an admin of all of the target: an admin role becomes the outlet manager
+	// role, which the merge limits to the moved outlets (owner, 2026-12-24).
+	JoinRoles(roles []string) []string
 }
 
 // subscriptionsStep is the step every merge has: the target takes over the source's billing.
@@ -273,8 +277,8 @@ func (s *Service) planPeople(ctx context.Context, r *Report, src, tgt *ent.Tenan
 			p.Action, p.TargetRoles = ActionGainOutlet, roles
 			p.RoleLower = s.roles.Rank(roles, staff[m.UserID]) < s.roles.Rank(m.Roles, staff[m.UserID])
 		} else {
-			// Joining with an admin role of the source makes them an admin of all of the target.
-			p.GainsTargetAdmin = s.roles.IsAdmin(m.Roles)
+			p.TargetRoles = s.roles.JoinRoles(m.Roles)
+			p.AdminLimited = s.roles.IsAdmin(m.Roles)
 		}
 		r.People = append(r.People, p)
 	}

@@ -36,7 +36,7 @@
 **Files:** Modify `internal/modules/tenantmerge/report.go`, `dryrun.go`, and `dryrun_test.go`.
 
 **Interfaces:**
-- `PersonMove.GainsTargetAdmin bool` (JSON `gains_target_admin`): a person joining T whose S roles include an admin role becomes an admin of all of T. The flag is shown for the owner to see, and is not a blocker.
+- `PersonMove.GainsTargetAdmin bool` (JSON `gains_target_admin`): a person joining T whose S roles include an admin role becomes an admin of all of T. The flag is shown for the owner to see, and is not a blocker. (Replaced on 2026-12-24 by `admin_limited`; see the last note under Task 2.)
 - `Report.Steps []string` (JSON `steps`) lists the services that will be asked to move their part. These are subscriptions, then every `HistoryServices` entry S subscribes to. `ServiceScope.Ticked` only says whether that service also moves history.
 - Admin detection reuses `hasTenantAdminRole(roles)` through a new `RoleRanker` method, `IsAdmin(roles []string) bool`. Task 2 also needs `MultiOutlet(roles []string) bool`, which is `holdsMultiOutletRole`. Both are added now.
 
@@ -75,6 +75,7 @@ Built 2026-12-24, with these changes from the text above:
 - A moved outlet's brand is `outletbrand.Effective(S, outlet metadata)`, so an outlet that had its own brand fields in S keeps them. `OutletMove` gains `source_hq`, and with no HQ flagged the oldest outlet takes S's domains.
 - A joiner with a multi-outlet role keeps the outlet ids they had in S (the ids did not change); only one tenant-wide in S is limited to all the moved outlets.
 - `TestStartPrimaryTenant` is part of `TestStartMovesTheAccount`. Added `TestStartKeepsTargetIntegration` and `TestStartNoHQDomainOutlet`.
+- Changed 2026-12-24 after the owner's answer on The Nook's shared login: an `admin` or `superuser` of S no longer joins T tenant-wide. `RoleRanker.JoinRoles` (handlers `mergeJoinRoles`) swaps those roles for one `manager`, limited to all the moved outlets with S's HQ as home. `PersonMove.GainsTargetAdmin` became `AdminLimited` (JSON `admin_limited`), and every joiner now shows `target_roles`. Tests: `TestDryRunLimitsJoiningAdmin`, the `desk` member in `TestStartMemberOutlets`, and `TestMergeJoinRoles`.
 
 - [x] Write the tests:
   - `TestStartMovesTheAccount`, on the Nook fixture with both PINs set. It covers every rule above, the three event kinds in the outbox, and S's outlet keeping its `contact_phones`.

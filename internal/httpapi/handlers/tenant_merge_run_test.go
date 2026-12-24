@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 
 	"go.uber.org/zap"
@@ -205,5 +206,19 @@ func TestTenantMergeRun(t *testing.T) {
 	_ = json.Unmarshal(lw.Body.Bytes(), &pub)
 	if pub.MergedInto != nil {
 		t.Fatal("a business that was not merged has no merged_into")
+	}
+}
+
+func TestMergeJoinRoles(t *testing.T) {
+	cases := map[string]struct{ in, want []string }{
+		"superuser and admin": {[]string{"superuser", "admin"}, []string{"manager"}},
+		"admin and cashier":   {[]string{"cashier", "admin"}, []string{"cashier", "manager"}},
+		"already a manager":   {[]string{"manager", "admin"}, []string{"manager"}},
+		"floor role":          {[]string{"waiter"}, []string{"waiter"}},
+	}
+	for name, c := range cases {
+		if got := mergeJoinRoles(c.in); !slices.Equal(got, c.want) {
+			t.Errorf("%s: got %v, want %v", name, got, c.want)
+		}
 	}
 }
