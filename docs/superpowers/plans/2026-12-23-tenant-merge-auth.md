@@ -2,6 +2,8 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
+**Progress (2026-12-23):** Tasks 1 to 5 built and committed (b880a45, ed724a1, 52ca169, dabfa0c, c0b9fbb, 84329f9, 3eac353), Task 6 docs written. Each schema change also has its versioned SQL file (`20261223120000_add_tenant_merges.sql`, `20261223130000_tenant_domain_outlet.sql`) with `atlas.sum` hashed over the LF copies.
+
 **Goal:** Give auth-api the merge record and its state rules, a read-only dry run the platform owner can call, outlet-level brand and sender in `metadata.brand` with one resolver, and an optional outlet on tenant domains.
 
 **Architecture:** A new `internal/modules/tenantmerge` package holds the `tenant_merges` state rules and the dry run, which only reads auth's own tables plus the target's plan from subscriptions-api. A new `internal/services/outletbrand` package validates `metadata.brand` and resolves the effective brand (outlet value, else tenant value) at read time; the outlet handler, outlet events, the domains resolver and the public tenant lookup all call it. `tenant_domains` gains a nullable `outlet_id` so a hostname resolves to (tenant, outlet).

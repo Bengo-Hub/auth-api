@@ -117,6 +117,19 @@ Auth-api owns the canonical outlet/branch registry. All downstream services mirr
   ```
 - On SSO login: if tenant has multiple outlets, the token response includes `requiresOutletSelection: true` + outlet list; client calls `POST /api/v1/auth/select-outlet` to exchange for a final JWT with outlet claims
 - JWT outlet claims (`shared-auth-client v0.6.0`): `outlet_id`, `outlet_code`, `outlet_use_case`, `is_hq_user`
+- Outlet brand and sender (2026-12-23): `metadata.brand` holds what an outlet sets for itself, and
+  `internal/services/outletbrand` fills the rest from the tenant when it is read, never by copying.
+  `sender: own` marks a sub-business that sends only from its own number and address. A tenant
+  domain may serve one outlet (`tenant_domains.outlet_id`). See integrations.md, "Outlet brand and
+  sender".
+
+### Tenant merge (2026-12-23)
+
+`tenant_merges` records each merge of one business into another as one more of its outlets: the
+two tenants, the ticked services, the outlet map, the confirmed dry run and one state per step
+(`internal/modules/tenantmerge/mergestate`). A merge is fixed forward and never deleted. The dry
+run (`internal/modules/tenantmerge`) reads only auth's tables and the target's plan. See
+integrations.md, "Tenant merge".
 
 ### User & Role Management
 
@@ -258,7 +271,7 @@ Auth-api publishes domain events to NATS JetStream:
 | `auth.user.updated` | User profile, roles or services changed | Services in `services`; others remove their copy |
 | `auth.role.assigned` | Role assigned to user | All downstream services |
 | `auth.outlet.created` | New outlet created | pos-api, ordering-backend, inventory-api |
-| `auth.outlet.updated` | Outlet name/use_case/status changed | pos-api, ordering-backend, inventory-api |
+| `auth.outlet.updated` | Outlet name/use_case/status/brand changed (payload carries the effective `brand`) | pos-api, ordering-backend, inventory-api |
 | `auth.outlet.archived` | Outlet deactivated | pos-api, ordering-backend, inventory-api |
 
 Events use the outbox pattern: written to `outbox_events` table in the same transaction as the domain change, then published by a background worker.

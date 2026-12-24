@@ -806,6 +806,52 @@ tenant, download only (restore stays a platform-admin task).
 - State lives in `tenants.metadata.backup`, written with `jsonb_set` so other metadata is never
   overwritten.
 
+## Outlet brand and sender (2026-12-23)
+
+An outlet may carry its own brand in `metadata.brand`: `name`, `logo_url`, `colors` (`primary`,
+`secondary`, `accent`), `website`, `contact_email`, `contact_phone` and `sender`. Whatever an outlet
+leaves out comes from its tenant when the brand is read (`internal/services/outletbrand`), so a
+tenant brand change reaches every outlet that has not set that field. Colours are inherited one by
+one.
+
+- `sender` is `inherit` (the default: a branch sends from its tenant's number and address) or `own`
+  (a sub-business sends only from its own, and is "not configured" when it has none, so it never
+  falls back to the parent).
+- `POST` and `PUT /api/v1/tenants/{slug}/outlets/...` validate the brand (400 on an unknown field, a
+  sender other than `inherit` or `own`, a colour that is not hex, a bad email or website). An
+  uploaded logo is stored on the shared object storage like the tenant logo. A metadata replace that
+  leaves `brand` out keeps the stored brand, and `"brand": null` clears it.
+- Outlet responses carry `effective_brand`; the outlet events carry `brand`.
+- `tenant_domains.outlet_id` (nullable) lets a domain serve one outlet of its tenant
+  (`POST /admin/tenants/{tenant_id}/domains` body `outlet_id`; an outlet of another tenant is a 404).
+  `GET /api/v1/domains/resolve?host=` then returns `outlet_id`, `outlet_code` and `brand` (the
+  outlet's, or the tenant's for a whole-tenant domain).
+- `GET /api/v1/tenants/by-slug/{slug}?outlet=<code>` and `by-id/{tenant_id}?outlet=<code>` add
+  `outlet` `{id, code, name, brand}` for an app run for one outlet (`CODEVERTEX_OUTLET`). An unknown
+  code leaves it out.
+
+## Tenant merge (platform owners, 2026-12-23)
+
+One business (S) becomes an outlet of another (T). Design:
+`docs/superpowers/specs/2026-12-19-tenant-merge-design.md`; build plan:
+`docs/superpowers/plans/2026-12-23-tenant-merge-auth.md`.
+
+- `GET /api/v1/admin/tenants/{tenant_id}/merge/preview?into=<tenant id or slug>&services=treasury,marketflow`
+  is the dry run, for platform owners only. It writes nothing but one audit row
+  (`auth.tenant_merge.previewed`, with the blocker codes and never a tax PIN). It returns the outlets
+  S becomes (a `MAIN` code, or one T already uses, becomes S's slug in capitals, `THE-NOOK`, then
+  `-2`), the planned brand with `sender: own`, the people (`join` or `gain_outlet`, and `role_lower`
+  when T's role ranks below S's), the counts of apps, OAuth clients, integrations and domains to
+  re-point, the plan check, the tax PIN check (`on_file` or `missing` only), the services S
+  subscribes to, and `blockers`.
+- Blocker codes: `same_tenant`, `demo_tenant`, `source_merged`, `target_merged`, `merge_open`,
+  `tax_pin_missing`, `tax_pin_differs`, `plan_no_room`, `plan_unverified` (the plan could not be
+  read, which blocks, unlike creating one outlet).
+- `tenant_merges` records each confirmed merge with its status (`requested`, `moving_account`,
+  `waiting_services`, `completed`, `needs_attention`, `cancelled`) and one state per step. The run
+  itself (the account move, `auth.tenant.merge.requested` and the services' results) is the next
+  build step.
+
 ## Tenant slug changes and OAuth redirect URIs
 
 Sign-in to each app returns to `https://<app host>/<slug>/auth/callback`, so every OAuth client lists
@@ -965,10 +1011,21 @@ The wire envelope uses `event_type` + `payload` (shared-events convention). Payl
     "tenant_id": "tenant-uuid",
     "code": "OUTLET-001",
     "name": "Main Outlet",
-    "address": {...}
+    "address": {...},
+    "brand": {
+      "name": "The Nook",
+      "logo_url": "https://...",
+      "colors": {"primary": "#0f766e", "secondary": "#f36a0c"},
+      "contact_phone": "+2547...",
+      "sender": "own"
+    }
   }
 }
 ```
+
+`auth.outlet.created`, `auth.outlet.updated` and the republished events carry `brand`, the outlet's
+effective brand (see "Outlet brand and sender" below). A service caches it the way it caches the
+tenant brand.
 
 ### Event Publishing
 

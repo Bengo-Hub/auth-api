@@ -2,7 +2,9 @@
 
 Date: 2026-12-19. Owner: platform owner (Codevertex). Status: approved by the owner 2026-12-19. Taka
 confirmed the Nook merge on 2026-12-23 and the owner added outlet-level branding and senders (see
-"Update 2026-12-23" at the end); the build is in progress. The production run waits for the owner's
+"Update 2026-12-23" at the end); the build is in progress. Step 1 in auth-api (the `tenant_merges`
+record, the dry run endpoint, outlet brand and outlet domains) was built on 2026-12-23 per
+`docs/superpowers/plans/2026-12-23-tenant-merge-auth.md`. The production run waits for the owner's
 own go-ahead after the dry run. Paid time left on S's plan is not refunded (owner, 2026-12-19).
 
 ## Intent and why
