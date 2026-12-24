@@ -20,6 +20,8 @@ type TenantDomain struct {
 	ID uuid.UUID `json:"id,omitempty"`
 	// Owning tenant
 	TenantID uuid.UUID `json:"tenant_id,omitempty"`
+	// Outlet the domain serves; empty means the whole tenant
+	OutletID *uuid.UUID `json:"outlet_id,omitempty"`
 	// Platform service the domain serves, a key of the domains service catalogue (ordering, truload, erp, ...)
 	Service string `json:"service,omitempty"`
 	// Lower-case hostname without scheme or port, e.g. shop.example.co.ke
@@ -54,6 +56,8 @@ func (*TenantDomain) scanValues(columns []string) ([]any, error) {
 	values := make([]any, len(columns))
 	for i := range columns {
 		switch columns[i] {
+		case tenantdomain.FieldOutletID:
+			values[i] = &sql.NullScanner{S: new(uuid.UUID)}
 		case tenantdomain.FieldService, tenantdomain.FieldHostname, tenantdomain.FieldStatus, tenantdomain.FieldDNSMode, tenantdomain.FieldCfZoneID, tenantdomain.FieldCfRecordID, tenantdomain.FieldLastError, tenantdomain.FieldCreatedBy:
 			values[i] = new(sql.NullString)
 		case tenantdomain.FieldLastCheckedAt, tenantdomain.FieldActivatedAt, tenantdomain.FieldGraceUntil, tenantdomain.FieldCreatedAt, tenantdomain.FieldUpdatedAt:
@@ -86,6 +90,13 @@ func (_m *TenantDomain) assignValues(columns []string, values []any) error {
 				return fmt.Errorf("unexpected type %T for field tenant_id", values[i])
 			} else if value != nil {
 				_m.TenantID = *value
+			}
+		case tenantdomain.FieldOutletID:
+			if value, ok := values[i].(*sql.NullScanner); !ok {
+				return fmt.Errorf("unexpected type %T for field outlet_id", values[i])
+			} else if value.Valid {
+				_m.OutletID = new(uuid.UUID)
+				*_m.OutletID = *value.S.(*uuid.UUID)
 			}
 		case tenantdomain.FieldService:
 			if value, ok := values[i].(*sql.NullString); !ok {
@@ -206,6 +217,11 @@ func (_m *TenantDomain) String() string {
 	builder.WriteString(fmt.Sprintf("id=%v, ", _m.ID))
 	builder.WriteString("tenant_id=")
 	builder.WriteString(fmt.Sprintf("%v", _m.TenantID))
+	builder.WriteString(", ")
+	if v := _m.OutletID; v != nil {
+		builder.WriteString("outlet_id=")
+		builder.WriteString(fmt.Sprintf("%v", *v))
+	}
 	builder.WriteString(", ")
 	builder.WriteString("service=")
 	builder.WriteString(_m.Service)

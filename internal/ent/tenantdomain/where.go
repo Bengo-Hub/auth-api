@@ -60,6 +60,11 @@ func TenantID(v uuid.UUID) predicate.TenantDomain {
 	return predicate.TenantDomain(sql.FieldEQ(FieldTenantID, v))
 }
 
+// OutletID applies equality check predicate on the "outlet_id" field. It's identical to OutletIDEQ.
+func OutletID(v uuid.UUID) predicate.TenantDomain {
+	return predicate.TenantDomain(sql.FieldEQ(FieldOutletID, v))
+}
+
 // Service applies equality check predicate on the "service" field. It's identical to ServiceEQ.
 func Service(v string) predicate.TenantDomain {
 	return predicate.TenantDomain(sql.FieldEQ(FieldService, v))
@@ -163,6 +168,56 @@ func TenantIDLT(v uuid.UUID) predicate.TenantDomain {
 // TenantIDLTE applies the LTE predicate on the "tenant_id" field.
 func TenantIDLTE(v uuid.UUID) predicate.TenantDomain {
 	return predicate.TenantDomain(sql.FieldLTE(FieldTenantID, v))
+}
+
+// OutletIDEQ applies the EQ predicate on the "outlet_id" field.
+func OutletIDEQ(v uuid.UUID) predicate.TenantDomain {
+	return predicate.TenantDomain(sql.FieldEQ(FieldOutletID, v))
+}
+
+// OutletIDNEQ applies the NEQ predicate on the "outlet_id" field.
+func OutletIDNEQ(v uuid.UUID) predicate.TenantDomain {
+	return predicate.TenantDomain(sql.FieldNEQ(FieldOutletID, v))
+}
+
+// OutletIDIn applies the In predicate on the "outlet_id" field.
+func OutletIDIn(vs ...uuid.UUID) predicate.TenantDomain {
+	return predicate.TenantDomain(sql.FieldIn(FieldOutletID, vs...))
+}
+
+// OutletIDNotIn applies the NotIn predicate on the "outlet_id" field.
+func OutletIDNotIn(vs ...uuid.UUID) predicate.TenantDomain {
+	return predicate.TenantDomain(sql.FieldNotIn(FieldOutletID, vs...))
+}
+
+// OutletIDGT applies the GT predicate on the "outlet_id" field.
+func OutletIDGT(v uuid.UUID) predicate.TenantDomain {
+	return predicate.TenantDomain(sql.FieldGT(FieldOutletID, v))
+}
+
+// OutletIDGTE applies the GTE predicate on the "outlet_id" field.
+func OutletIDGTE(v uuid.UUID) predicate.TenantDomain {
+	return predicate.TenantDomain(sql.FieldGTE(FieldOutletID, v))
+}
+
+// OutletIDLT applies the LT predicate on the "outlet_id" field.
+func OutletIDLT(v uuid.UUID) predicate.TenantDomain {
+	return predicate.TenantDomain(sql.FieldLT(FieldOutletID, v))
+}
+
+// OutletIDLTE applies the LTE predicate on the "outlet_id" field.
+func OutletIDLTE(v uuid.UUID) predicate.TenantDomain {
+	return predicate.TenantDomain(sql.FieldLTE(FieldOutletID, v))
+}
+
+// OutletIDIsNil applies the IsNil predicate on the "outlet_id" field.
+func OutletIDIsNil() predicate.TenantDomain {
+	return predicate.TenantDomain(sql.FieldIsNull(FieldOutletID))
+}
+
+// OutletIDNotNil applies the NotNil predicate on the "outlet_id" field.
+func OutletIDNotNil() predicate.TenantDomain {
+	return predicate.TenantDomain(sql.FieldNotNull(FieldOutletID))
 }
 
 // ServiceEQ applies the EQ predicate on the "service" field.

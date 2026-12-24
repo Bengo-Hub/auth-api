@@ -51,7 +51,7 @@ func (h *DomainHandler) fail(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusTooManyRequests, "rate_limited", err.Error(), nil)
 	case errors.Is(err, domains.ErrAddLimitUnknown):
 		writeError(w, http.StatusServiceUnavailable, "domains_unavailable", err.Error(), nil)
-	case errors.Is(err, domains.ErrNotFound):
+	case errors.Is(err, domains.ErrNotFound), errors.Is(err, domains.ErrOutletNotFound):
 		writeError(w, http.StatusNotFound, "not_found", err.Error(), nil)
 	case errors.Is(err, domains.ErrPlanRequired):
 		writeError(w, http.StatusForbidden, "plan_upgrade_required", err.Error(), nil)
@@ -86,16 +86,27 @@ func (h *DomainHandler) CreateDomain(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Hostname string `json:"hostname"`
 		Service  string `json:"service"`
+		// OutletID, when set, makes the domain serve one outlet (a sub-business with its own brand).
+		OutletID string `json:"outlet_id"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_request", "invalid body", nil)
 		return
 	}
+	var outletID *uuid.UUID
+	if body.OutletID != "" {
+		oid, err := uuid.Parse(body.OutletID)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_request", "invalid outlet_id", nil)
+			return
+		}
+		outletID = &oid
+	}
 	createdBy := ""
 	if c, ok := authmiddleware.ClaimsFromContext(r.Context()); ok && c != nil {
 		createdBy = c.Subject
 	}
-	d, err := h.svc.Create(r.Context(), id, body.Hostname, body.Service, createdBy)
+	d, err := h.svc.Create(r.Context(), id, outletID, body.Hostname, body.Service, createdBy)
 	if err != nil {
 		h.fail(w, err)
 		return

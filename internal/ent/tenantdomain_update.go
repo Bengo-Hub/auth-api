@@ -43,6 +43,26 @@ func (_u *TenantDomainUpdate) SetNillableTenantID(v *uuid.UUID) *TenantDomainUpd
 	return _u
 }
 
+// SetOutletID sets the "outlet_id" field.
+func (_u *TenantDomainUpdate) SetOutletID(v uuid.UUID) *TenantDomainUpdate {
+	_u.mutation.SetOutletID(v)
+	return _u
+}
+
+// SetNillableOutletID sets the "outlet_id" field if the given value is not nil.
+func (_u *TenantDomainUpdate) SetNillableOutletID(v *uuid.UUID) *TenantDomainUpdate {
+	if v != nil {
+		_u.SetOutletID(*v)
+	}
+	return _u
+}
+
+// ClearOutletID clears the value of the "outlet_id" field.
+func (_u *TenantDomainUpdate) ClearOutletID() *TenantDomainUpdate {
+	_u.mutation.ClearOutletID()
+	return _u
+}
+
 // SetService sets the "service" field.
 func (_u *TenantDomainUpdate) SetService(v string) *TenantDomainUpdate {
 	_u.mutation.SetService(v)
@@ -316,6 +336,12 @@ func (_u *TenantDomainUpdate) sqlSave(ctx context.Context) (_node int, err error
 	if value, ok := _u.mutation.TenantID(); ok {
 		_spec.SetField(tenantdomain.FieldTenantID, field.TypeUUID, value)
 	}
+	if value, ok := _u.mutation.OutletID(); ok {
+		_spec.SetField(tenantdomain.FieldOutletID, field.TypeUUID, value)
+	}
+	if _u.mutation.OutletIDCleared() {
+		_spec.ClearField(tenantdomain.FieldOutletID, field.TypeUUID)
+	}
 	if value, ok := _u.mutation.Service(); ok {
 		_spec.SetField(tenantdomain.FieldService, field.TypeString, value)
 	}
@@ -404,6 +430,26 @@ func (_u *TenantDomainUpdateOne) SetNillableTenantID(v *uuid.UUID) *TenantDomain
 	if v != nil {
 		_u.SetTenantID(*v)
 	}
+	return _u
+}
+
+// SetOutletID sets the "outlet_id" field.
+func (_u *TenantDomainUpdateOne) SetOutletID(v uuid.UUID) *TenantDomainUpdateOne {
+	_u.mutation.SetOutletID(v)
+	return _u
+}
+
+// SetNillableOutletID sets the "outlet_id" field if the given value is not nil.
+func (_u *TenantDomainUpdateOne) SetNillableOutletID(v *uuid.UUID) *TenantDomainUpdateOne {
+	if v != nil {
+		_u.SetOutletID(*v)
+	}
+	return _u
+}
+
+// ClearOutletID clears the value of the "outlet_id" field.
+func (_u *TenantDomainUpdateOne) ClearOutletID() *TenantDomainUpdateOne {
+	_u.mutation.ClearOutletID()
 	return _u
 }
 
@@ -709,6 +755,12 @@ func (_u *TenantDomainUpdateOne) sqlSave(ctx context.Context) (_node *TenantDoma
 	}
 	if value, ok := _u.mutation.TenantID(); ok {
 		_spec.SetField(tenantdomain.FieldTenantID, field.TypeUUID, value)
+	}
+	if value, ok := _u.mutation.OutletID(); ok {
+		_spec.SetField(tenantdomain.FieldOutletID, field.TypeUUID, value)
+	}
+	if _u.mutation.OutletIDCleared() {
+		_spec.ClearField(tenantdomain.FieldOutletID, field.TypeUUID)
 	}
 	if value, ok := _u.mutation.Service(); ok {
 		_spec.SetField(tenantdomain.FieldService, field.TypeString, value)

@@ -16,8 +16,10 @@ import (
 
 	"github.com/bengobox/auth-api/internal/ent"
 	"github.com/bengobox/auth-api/internal/ent/oauthclient"
+	"github.com/bengobox/auth-api/internal/ent/outlet"
 	"github.com/bengobox/auth-api/internal/ent/tenant"
 	"github.com/bengobox/auth-api/internal/ent/tenantdomain"
+	"github.com/bengobox/auth-api/internal/services/outletbrand"
 )
 
 // Domain statuses.
@@ -36,6 +38,7 @@ var (
 	ErrHostTaken       = errors.New("this hostname is already connected")
 	ErrUnavailable     = errors.New("custom domains are not set up on this platform yet")
 	ErrNotFound        = errors.New("domain not found")
+	ErrOutletNotFound  = errors.New("outlet not found for this tenant")
 )
 
 // reservedSuffixes are platform zones a tenant can never claim.
@@ -69,6 +72,7 @@ func NormaliseHostname(raw string) (string, error) {
 type Domain struct {
 	ID          uuid.UUID  `json:"id"`
 	TenantID    uuid.UUID  `json:"tenant_id"`
+	OutletID    *uuid.UUID `json:"outlet_id,omitempty"`
 	Service     string     `json:"service"`
 	ServiceName string     `json:"service_name"`
 	Hostname    string     `json:"hostname"`
@@ -89,13 +93,17 @@ type DNSRecord struct {
 	Value string `json:"value"`
 }
 
-// Resolution maps a request host to the tenant and service it serves.
+// Resolution maps a request host to the tenant, outlet and service it serves, with the brand to
+// show: the outlet's effective brand, or the tenant's when the domain serves the whole tenant.
 type Resolution struct {
-	Hostname   string    `json:"hostname"`
-	TenantID   uuid.UUID `json:"tenant_id"`
-	TenantSlug string    `json:"tenant_slug"`
-	Service    string    `json:"service"`
-	Status     string    `json:"status"`
+	Hostname   string            `json:"hostname"`
+	TenantID   uuid.UUID         `json:"tenant_id"`
+	TenantSlug string            `json:"tenant_slug"`
+	OutletID   *uuid.UUID        `json:"outlet_id,omitempty"`
+	OutletCode string            `json:"outlet_code,omitempty"`
+	Service    string            `json:"service"`
+	Status     string            `json:"status"`
+	Brand      outletbrand.Brand `json:"brand"`
 }
 
 // Service manages tenant domains.
@@ -156,7 +164,7 @@ func (s *Service) Enabled() bool { return s.originIP != "" && s.k8s != nil }
 
 func (s *Service) view(d *ent.TenantDomain) Domain {
 	t, _ := Target(d.Service)
-	v := Domain{ID: d.ID, TenantID: d.TenantID, Service: d.Service, ServiceName: t.Name, Hostname: d.Hostname,
+	v := Domain{ID: d.ID, TenantID: d.TenantID, OutletID: d.OutletID, Service: d.Service, ServiceName: t.Name, Hostname: d.Hostname,
 		Status: d.Status, DNSMode: d.DNSMode, LastError: d.LastError, CheckedAt: d.LastCheckedAt,
 		ActivatedAt: d.ActivatedAt, CreatedAt: d.CreatedAt, URL: "https://" + d.Hostname}
 	if d.DNSMode == "external" && d.Status != StatusActive {
@@ -179,13 +187,17 @@ func (s *Service) List(ctx context.Context, tenantID uuid.UUID) ([]Domain, error
 	return out, nil
 }
 
-// Create adds a domain for a tenant and kicks the first reconcile step.
-func (s *Service) Create(ctx context.Context, tenantID uuid.UUID, rawHost, service, createdBy string) (Domain, error) {
+// Create adds a domain for a tenant, or for one of its outlets when outletID is set, and kicks the
+// first reconcile step.
+func (s *Service) Create(ctx context.Context, tenantID uuid.UUID, outletID *uuid.UUID, rawHost, service, createdBy string) (Domain, error) {
 	if !s.Enabled() {
 		return Domain{}, ErrUnavailable
 	}
 	host, err := NormaliseHostname(rawHost)
 	if err != nil {
+		return Domain{}, err
+	}
+	if err := s.checkOutlet(ctx, tenantID, outletID); err != nil {
 		return Domain{}, err
 	}
 	if _, ok := Target(service); !ok {
@@ -212,8 +224,8 @@ func (s *Service) Create(ctx context.Context, tenantID uuid.UUID, rawHost, servi
 			s.log.Warn("tenant domains: cloudflare zone lookup failed, using external DNS", zap.Error(zErr))
 		}
 	}
-	row, err := s.ent.TenantDomain.Create().SetTenantID(tenantID).SetService(service).SetHostname(host).
-		SetStatus(StatusPendingDNS).SetDNSMode(mode).SetCfZoneID(zoneID).SetCreatedBy(createdBy).Save(ctx)
+	row, err := s.ent.TenantDomain.Create().SetTenantID(tenantID).SetNillableOutletID(outletID).SetService(service).
+		SetHostname(host).SetStatus(StatusPendingDNS).SetDNSMode(mode).SetCfZoneID(zoneID).SetCreatedBy(createdBy).Save(ctx)
 	if ent.IsConstraintError(err) {
 		return Domain{}, ErrHostTaken
 	}
@@ -222,6 +234,22 @@ func (s *Service) Create(ctx context.Context, tenantID uuid.UUID, rawHost, servi
 	}
 	row = s.step(ctx, row)
 	return s.view(row), nil
+}
+
+// checkOutlet refuses an outlet that is not the tenant's, so one tenant can never put its host
+// under another tenant's outlet and brand. nil means the domain serves the whole tenant.
+func (s *Service) checkOutlet(ctx context.Context, tenantID uuid.UUID, outletID *uuid.UUID) error {
+	if outletID == nil {
+		return nil
+	}
+	ok, err := s.ent.Outlet.Query().Where(outlet.ID(*outletID), outlet.TenantID(tenantID)).Exist(ctx)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return ErrOutletNotFound
+	}
+	return nil
 }
 
 func (s *Service) get(ctx context.Context, tenantID, id uuid.UUID) (*ent.TenantDomain, error) {
@@ -281,7 +309,18 @@ func (s *Service) Resolve(ctx context.Context, rawHost string) (*Resolution, err
 		if tErr != nil {
 			return nil, tErr
 		}
-		res = &Resolution{Hostname: host, TenantID: row.TenantID, TenantSlug: tn.Slug, Service: row.Service, Status: row.Status}
+		res = &Resolution{Hostname: host, TenantID: row.TenantID, TenantSlug: tn.Slug, Service: row.Service,
+			Status: row.Status, Brand: outletbrand.FromTenant(tn)}
+		if row.OutletID != nil {
+			// Cached with the host for resolveTTL, so an outlet brand change shows within a minute.
+			o, oErr := s.ent.Outlet.Query().Where(outlet.ID(*row.OutletID), outlet.TenantID(row.TenantID)).Only(ctx)
+			switch {
+			case oErr == nil:
+				res.OutletID, res.OutletCode, res.Brand = &o.ID, o.Code, outletbrand.Effective(tn, o.Metadata)
+			case !ent.IsNotFound(oErr):
+				return nil, oErr
+			}
+		}
 	}
 	s.cacheMu.Lock()
 	s.cache[host] = cachedResolution{res: res, at: time.Now()}

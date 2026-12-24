@@ -20,6 +20,7 @@ import (
 	"github.com/bengobox/auth-api/internal/ent"
 	"github.com/bengobox/auth-api/internal/ent/mfatotpsecret"
 	"github.com/bengobox/auth-api/internal/ent/oauthclient"
+	"github.com/bengobox/auth-api/internal/ent/outlet"
 	"github.com/bengobox/auth-api/internal/ent/tenant"
 	"github.com/bengobox/auth-api/internal/ent/tenantdomain"
 	"github.com/bengobox/auth-api/internal/ent/tenantmembership"
@@ -35,6 +36,7 @@ import (
 	"github.com/bengobox/auth-api/internal/services/auth"
 	"github.com/bengobox/auth-api/internal/services/entitlements"
 	"github.com/bengobox/auth-api/internal/services/integrations"
+	"github.com/bengobox/auth-api/internal/services/outletbrand"
 	"github.com/bengobox/auth-api/internal/services/usage"
 	"github.com/bengobox/auth-api/internal/token"
 	"github.com/go-chi/chi/v5"
@@ -695,6 +697,30 @@ type PublicTenantResponse struct {
 	TaxPin          *string    `json:"tax_pin,omitempty"`
 	VatRegistered   bool       `json:"vat_registered"`
 	VatRegisteredOn *time.Time `json:"vat_registered_on,omitempty"`
+	// Outlet is filled when the lookup names one with ?outlet=<code>: an app run for one outlet
+	// (The Nook's panel, CODEVERTEX_OUTLET) shows that outlet's brand rather than the tenant's.
+	Outlet *PublicOutletBrand `json:"outlet,omitempty"`
+}
+
+// PublicOutletBrand is one outlet and its effective brand in the public tenant lookups.
+type PublicOutletBrand struct {
+	ID    string            `json:"id"`
+	Code  string            `json:"code"`
+	Name  string            `json:"name"`
+	Brand outletbrand.Brand `json:"brand"`
+}
+
+// publicOutletBrand finds the tenant's active outlet with the code from ?outlet=, or nil.
+func (h *AdminHandler) publicOutletBrand(r *http.Request, t *ent.Tenant) *PublicOutletBrand {
+	code := strings.TrimSpace(r.URL.Query().Get("outlet"))
+	if code == "" {
+		return nil
+	}
+	o, err := h.ent.Outlet.Query().Where(outlet.TenantID(t.ID), outlet.CodeEqualFold(code), outlet.StatusEQ("active")).First(r.Context())
+	if err != nil {
+		return nil
+	}
+	return &PublicOutletBrand{ID: o.ID.String(), Code: o.Code, Name: o.Name, Brand: outletbrand.Effective(t, o.Metadata)}
 }
 
 // internalMetadataKeys are tenant metadata kept by the platform for itself, never shown publicly:
@@ -779,6 +805,7 @@ func (h *AdminHandler) GetTenantBySlugPublic(w http.ResponseWriter, r *http.Requ
 	}
 	resp := publicTenantResponseFrom(t)
 	resp.StorefrontDomain = h.storefrontDomain(r.Context(), t.ID)
+	resp.Outlet = h.publicOutletBrand(r, t)
 	writeJSON(w, http.StatusOK, resp)
 }
 
@@ -826,6 +853,7 @@ func (h *AdminHandler) GetTenantByIDPublic(w http.ResponseWriter, r *http.Reques
 	}
 	resp := publicTenantResponseFrom(t)
 	resp.StorefrontDomain = h.storefrontDomain(r.Context(), t.ID)
+	resp.Outlet = h.publicOutletBrand(r, t)
 	writeJSON(w, http.StatusOK, resp)
 }
 

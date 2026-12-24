@@ -886,6 +886,7 @@ var (
 	TenantDomainsColumns = []*schema.Column{
 		{Name: "id", Type: field.TypeUUID},
 		{Name: "tenant_id", Type: field.TypeUUID},
+		{Name: "outlet_id", Type: field.TypeUUID, Nullable: true},
 		{Name: "service", Type: field.TypeString},
 		{Name: "hostname", Type: field.TypeString, Unique: true},
 		{Name: "status", Type: field.TypeString, Default: "pending_dns"},
@@ -912,9 +913,14 @@ var (
 				Columns: []*schema.Column{TenantDomainsColumns[1]},
 			},
 			{
+				Name:    "tenantdomain_outlet_id",
+				Unique:  false,
+				Columns: []*schema.Column{TenantDomainsColumns[2]},
+			},
+			{
 				Name:    "tenantdomain_status",
 				Unique:  false,
-				Columns: []*schema.Column{TenantDomainsColumns[4]},
+				Columns: []*schema.Column{TenantDomainsColumns[5]},
 			},
 		},
 	}

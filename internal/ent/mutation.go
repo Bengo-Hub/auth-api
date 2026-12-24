@@ -25422,6 +25422,7 @@ type TenantDomainMutation struct {
 	typ             string
 	id              *uuid.UUID
 	tenant_id       *uuid.UUID
+	outlet_id       *uuid.UUID
 	service         *string
 	hostname        *string
 	status          *string
@@ -25579,6 +25580,55 @@ func (m *TenantDomainMutation) OldTenantID(ctx context.Context) (v uuid.UUID, er
 // ResetTenantID resets all changes to the "tenant_id" field.
 func (m *TenantDomainMutation) ResetTenantID() {
 	m.tenant_id = nil
+}
+
+// SetOutletID sets the "outlet_id" field.
+func (m *TenantDomainMutation) SetOutletID(u uuid.UUID) {
+	m.outlet_id = &u
+}
+
+// OutletID returns the value of the "outlet_id" field in the mutation.
+func (m *TenantDomainMutation) OutletID() (r uuid.UUID, exists bool) {
+	v := m.outlet_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldOutletID returns the old "outlet_id" field's value of the TenantDomain entity.
+// If the TenantDomain object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *TenantDomainMutation) OldOutletID(ctx context.Context) (v *uuid.UUID, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldOutletID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldOutletID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldOutletID: %w", err)
+	}
+	return oldValue.OutletID, nil
+}
+
+// ClearOutletID clears the value of the "outlet_id" field.
+func (m *TenantDomainMutation) ClearOutletID() {
+	m.outlet_id = nil
+	m.clearedFields[tenantdomain.FieldOutletID] = struct{}{}
+}
+
+// OutletIDCleared returns if the "outlet_id" field was cleared in this mutation.
+func (m *TenantDomainMutation) OutletIDCleared() bool {
+	_, ok := m.clearedFields[tenantdomain.FieldOutletID]
+	return ok
+}
+
+// ResetOutletID resets all changes to the "outlet_id" field.
+func (m *TenantDomainMutation) ResetOutletID() {
+	m.outlet_id = nil
+	delete(m.clearedFields, tenantdomain.FieldOutletID)
 }
 
 // SetService sets the "service" field.
@@ -26174,9 +26224,12 @@ func (m *TenantDomainMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *TenantDomainMutation) Fields() []string {
-	fields := make([]string, 0, 14)
+	fields := make([]string, 0, 15)
 	if m.tenant_id != nil {
 		fields = append(fields, tenantdomain.FieldTenantID)
+	}
+	if m.outlet_id != nil {
+		fields = append(fields, tenantdomain.FieldOutletID)
 	}
 	if m.service != nil {
 		fields = append(fields, tenantdomain.FieldService)
@@ -26227,6 +26280,8 @@ func (m *TenantDomainMutation) Field(name string) (ent.Value, bool) {
 	switch name {
 	case tenantdomain.FieldTenantID:
 		return m.TenantID()
+	case tenantdomain.FieldOutletID:
+		return m.OutletID()
 	case tenantdomain.FieldService:
 		return m.Service()
 	case tenantdomain.FieldHostname:
@@ -26264,6 +26319,8 @@ func (m *TenantDomainMutation) OldField(ctx context.Context, name string) (ent.V
 	switch name {
 	case tenantdomain.FieldTenantID:
 		return m.OldTenantID(ctx)
+	case tenantdomain.FieldOutletID:
+		return m.OldOutletID(ctx)
 	case tenantdomain.FieldService:
 		return m.OldService(ctx)
 	case tenantdomain.FieldHostname:
@@ -26305,6 +26362,13 @@ func (m *TenantDomainMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetTenantID(v)
+		return nil
+	case tenantdomain.FieldOutletID:
+		v, ok := value.(uuid.UUID)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetOutletID(v)
 		return nil
 	case tenantdomain.FieldService:
 		v, ok := value.(string)
@@ -26427,6 +26491,9 @@ func (m *TenantDomainMutation) AddField(name string, value ent.Value) error {
 // mutation.
 func (m *TenantDomainMutation) ClearedFields() []string {
 	var fields []string
+	if m.FieldCleared(tenantdomain.FieldOutletID) {
+		fields = append(fields, tenantdomain.FieldOutletID)
+	}
 	if m.FieldCleared(tenantdomain.FieldCfZoneID) {
 		fields = append(fields, tenantdomain.FieldCfZoneID)
 	}
@@ -26462,6 +26529,9 @@ func (m *TenantDomainMutation) FieldCleared(name string) bool {
 // error if the field is not defined in the schema.
 func (m *TenantDomainMutation) ClearField(name string) error {
 	switch name {
+	case tenantdomain.FieldOutletID:
+		m.ClearOutletID()
+		return nil
 	case tenantdomain.FieldCfZoneID:
 		m.ClearCfZoneID()
 		return nil
@@ -26493,6 +26563,9 @@ func (m *TenantDomainMutation) ResetField(name string) error {
 	switch name {
 	case tenantdomain.FieldTenantID:
 		m.ResetTenantID()
+		return nil
+	case tenantdomain.FieldOutletID:
+		m.ResetOutletID()
 		return nil
 	case tenantdomain.FieldService:
 		m.ResetService()

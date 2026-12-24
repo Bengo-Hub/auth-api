@@ -30,6 +30,20 @@ func (_c *TenantDomainCreate) SetTenantID(v uuid.UUID) *TenantDomainCreate {
 	return _c
 }
 
+// SetOutletID sets the "outlet_id" field.
+func (_c *TenantDomainCreate) SetOutletID(v uuid.UUID) *TenantDomainCreate {
+	_c.mutation.SetOutletID(v)
+	return _c
+}
+
+// SetNillableOutletID sets the "outlet_id" field if the given value is not nil.
+func (_c *TenantDomainCreate) SetNillableOutletID(v *uuid.UUID) *TenantDomainCreate {
+	if v != nil {
+		_c.SetOutletID(*v)
+	}
+	return _c
+}
+
 // SetService sets the "service" field.
 func (_c *TenantDomainCreate) SetService(v string) *TenantDomainCreate {
 	_c.mutation.SetService(v)
@@ -340,6 +354,10 @@ func (_c *TenantDomainCreate) createSpec() (*TenantDomain, *sqlgraph.CreateSpec)
 		_spec.SetField(tenantdomain.FieldTenantID, field.TypeUUID, value)
 		_node.TenantID = value
 	}
+	if value, ok := _c.mutation.OutletID(); ok {
+		_spec.SetField(tenantdomain.FieldOutletID, field.TypeUUID, value)
+		_node.OutletID = &value
+	}
 	if value, ok := _c.mutation.Service(); ok {
 		_spec.SetField(tenantdomain.FieldService, field.TypeString, value)
 		_node.Service = value
@@ -453,6 +471,24 @@ func (u *TenantDomainUpsert) SetTenantID(v uuid.UUID) *TenantDomainUpsert {
 // UpdateTenantID sets the "tenant_id" field to the value that was provided on create.
 func (u *TenantDomainUpsert) UpdateTenantID() *TenantDomainUpsert {
 	u.SetExcluded(tenantdomain.FieldTenantID)
+	return u
+}
+
+// SetOutletID sets the "outlet_id" field.
+func (u *TenantDomainUpsert) SetOutletID(v uuid.UUID) *TenantDomainUpsert {
+	u.Set(tenantdomain.FieldOutletID, v)
+	return u
+}
+
+// UpdateOutletID sets the "outlet_id" field to the value that was provided on create.
+func (u *TenantDomainUpsert) UpdateOutletID() *TenantDomainUpsert {
+	u.SetExcluded(tenantdomain.FieldOutletID)
+	return u
+}
+
+// ClearOutletID clears the value of the "outlet_id" field.
+func (u *TenantDomainUpsert) ClearOutletID() *TenantDomainUpsert {
+	u.SetNull(tenantdomain.FieldOutletID)
 	return u
 }
 
@@ -704,6 +740,27 @@ func (u *TenantDomainUpsertOne) SetTenantID(v uuid.UUID) *TenantDomainUpsertOne 
 func (u *TenantDomainUpsertOne) UpdateTenantID() *TenantDomainUpsertOne {
 	return u.Update(func(s *TenantDomainUpsert) {
 		s.UpdateTenantID()
+	})
+}
+
+// SetOutletID sets the "outlet_id" field.
+func (u *TenantDomainUpsertOne) SetOutletID(v uuid.UUID) *TenantDomainUpsertOne {
+	return u.Update(func(s *TenantDomainUpsert) {
+		s.SetOutletID(v)
+	})
+}
+
+// UpdateOutletID sets the "outlet_id" field to the value that was provided on create.
+func (u *TenantDomainUpsertOne) UpdateOutletID() *TenantDomainUpsertOne {
+	return u.Update(func(s *TenantDomainUpsert) {
+		s.UpdateOutletID()
+	})
+}
+
+// ClearOutletID clears the value of the "outlet_id" field.
+func (u *TenantDomainUpsertOne) ClearOutletID() *TenantDomainUpsertOne {
+	return u.Update(func(s *TenantDomainUpsert) {
+		s.ClearOutletID()
 	})
 }
 
@@ -1153,6 +1210,27 @@ func (u *TenantDomainUpsertBulk) SetTenantID(v uuid.UUID) *TenantDomainUpsertBul
 func (u *TenantDomainUpsertBulk) UpdateTenantID() *TenantDomainUpsertBulk {
 	return u.Update(func(s *TenantDomainUpsert) {
 		s.UpdateTenantID()
+	})
+}
+
+// SetOutletID sets the "outlet_id" field.
+func (u *TenantDomainUpsertBulk) SetOutletID(v uuid.UUID) *TenantDomainUpsertBulk {
+	return u.Update(func(s *TenantDomainUpsert) {
+		s.SetOutletID(v)
+	})
+}
+
+// UpdateOutletID sets the "outlet_id" field to the value that was provided on create.
+func (u *TenantDomainUpsertBulk) UpdateOutletID() *TenantDomainUpsertBulk {
+	return u.Update(func(s *TenantDomainUpsert) {
+		s.UpdateOutletID()
+	})
+}
+
+// ClearOutletID clears the value of the "outlet_id" field.
+func (u *TenantDomainUpsertBulk) ClearOutletID() *TenantDomainUpsertBulk {
+	return u.Update(func(s *TenantDomainUpsert) {
+		s.ClearOutletID()
 	})
 }
 

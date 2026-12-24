@@ -24,6 +24,10 @@ func (TenantDomain) Fields() []ent.Field {
 	return []ent.Field{
 		field.UUID("id", uuid.UUID{}).Default(uuid.New).Immutable(),
 		field.UUID("tenant_id", uuid.UUID{}).Comment("Owning tenant"),
+		// A sub-business run as one outlet of its tenant (The Nook under Urban Loft) keeps its own
+		// domain: the host then resolves to that outlet and shows the outlet's brand.
+		field.UUID("outlet_id", uuid.UUID{}).Optional().Nillable().
+			Comment("Outlet the domain serves; empty means the whole tenant"),
 		field.String("service").NotEmpty().
 			Comment("Platform service the domain serves, a key of the domains service catalogue (ordering, truload, erp, ...)"),
 		// A hostname can only ever point at one tenant's service, so it is unique platform wide.
@@ -52,6 +56,7 @@ func (TenantDomain) Fields() []ent.Field {
 func (TenantDomain) Indexes() []ent.Index {
 	return []ent.Index{
 		index.Fields("tenant_id"),
+		index.Fields("outlet_id"),
 		index.Fields("status"),
 	}
 }
