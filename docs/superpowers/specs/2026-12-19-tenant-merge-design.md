@@ -7,9 +7,13 @@ record, the dry run endpoint, outlet brand and outlet domains) was built on 2026
 `docs/superpowers/plans/2026-12-23-tenant-merge-auth.md`. Step 1b (the account move, the services'
 results with the step timeout and retry, the start, status and retry endpoints, and `merged_into` on
 the public lookups) was built on 2026-12-24 per
-`docs/superpowers/plans/2026-12-24-tenant-merge-auth-run.md`. The services' own merge handlers and
-the auth-ui wizard are next. The production run waits for the owner's
-own go-ahead after the dry run. Paid time left on S's plan is not refunded (owner, 2026-12-19).
+`docs/superpowers/plans/2026-12-24-tenant-merge-auth-run.md`. Step 2, subscriptions-api's merge
+handler, was built on 2026-12-24 (subscriptions-api a398faf, plan
+`docs/superpowers/plans/2026-12-24-tenant-merge-subscriptions.md` there). notifications-api is
+planned (its `docs/superpowers/plans/2026-12-24-tenant-merge-notifications.md`); marketflow,
+treasury, the-nook and the auth-ui wizard follow. The production run waits for the owner's own
+go-ahead after the dry run, and the dry run still shows one blocker, The Nook's tax PIN. Paid time
+left on S's plan is not refunded (owner, 2026-12-19).
 
 ## Intent and why
 
@@ -261,11 +265,15 @@ its own database; only its platform records move.
 ### Build order
 
 1. auth-api: `tenant_merges` state machine and the read-only dry run; outlet brand in
-   `metadata.brand`, its resolver and events; `outlet_id` on domains.
+   `metadata.brand`, its resolver and events; `outlet_id` on domains. **Built 2026-12-23 and
+   2026-12-24** (with the account move, the endpoints and the service results).
 2. subscriptions-api: merge handler (agreements and credits to T, S's trial closed), outlet on
-   usage rows and email domains.
+   usage rows and email domains. **Merge handler built 2026-12-24**; email domains carry the outlet
+   in `metadata.outlet_id`. Still open: the outlet on usage rows (usage ingestion has to accept an
+   outlet first), so T sees per-outlet use.
 3. notifications-api: outlet scope on provider settings, outlet brand in the email layout, merge
-   handler.
+   handler. **Planned 2026-12-24.** auth also needs a public outlet brand lookup for it (Task 1 of
+   that plan).
 4. marketflow-api: per-outlet WhatsApp number for `own` outlets, contacts merge handler.
 5. treasury-api: merge handler (journals tagged O, S's API key re-pointed).
 6. the-nook: outlet setting and the outlet on every platform call.
@@ -289,3 +297,15 @@ mean running the parent too. A newcomer whose roles in S include `admin` or `sup
 `manager` of the moved outlets, with S's HQ as their home outlet. Their other roles stay. The dry run
 shows each newcomer's `target_roles` and flags this case as `admin_limited`. The owner can raise
 anyone by hand after the merge. Someone already in T keeps T's roles, as before.
+
+## Update 2026-12-24: the sender rule for an `own` outlet, read against production
+
+Goal 8 says an `own` outlet "stops at the outlet" for WhatsApp and email. Production shows that read
+literally would cut The Nook off: in notifications it has no sender settings of its own and sends
+email and SMS through the platform's shared sender today, while Urban Loft has its own SMTP,
+SMS sender id and WhatsApp number. So I settled the rule as: an `own` outlet skips its parent
+tenant's own settings, and keeps the platform tiers where a channel has them. Email and SMS go out
+as they do today, under The Nook's own name and brand. WhatsApp has no platform tier, so it stays
+"not configured" until The Nook's number is set on its outlet. Nothing ever goes out through Urban
+Loft's SMTP, sender id or number for The Nook. An `inherit` outlet (a branch) reads outlet, then
+tenant, then platform. Plan: notifications-api `docs/superpowers/plans/2026-12-24-tenant-merge-notifications.md`.
