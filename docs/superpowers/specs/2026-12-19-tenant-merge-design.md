@@ -9,9 +9,10 @@ results with the step timeout and retry, the start, status and retry endpoints, 
 the public lookups) was built on 2026-12-24 per
 `docs/superpowers/plans/2026-12-24-tenant-merge-auth-run.md`. Step 2, subscriptions-api's merge
 handler, was built on 2026-12-24 (subscriptions-api a398faf, plan
-`docs/superpowers/plans/2026-12-24-tenant-merge-subscriptions.md` there). notifications-api is
-planned (its `docs/superpowers/plans/2026-12-24-tenant-merge-notifications.md`); marketflow,
-treasury, the-nook and the auth-ui wizard follow. The production run waits for the owner's own
+`docs/superpowers/plans/2026-12-24-tenant-merge-subscriptions.md` there). Step 3, notifications-api's
+outlet sender, outlet brand and merge handler, was built on 2026-12-24 (notifications-api e37cc4f, c7fccfd
+for opt-outs on single marketing sends, and 30c6a09 for the merge handler; plan `docs/superpowers/plans/2026-12-24-tenant-merge-notifications.md`
+there). marketflow, treasury, the-nook and the auth-ui wizard follow. The production run waits for the owner's own
 go-ahead after the dry run, and the dry run still shows one blocker, The Nook's tax PIN. Paid time
 left on S's plan is not refunded (owner, 2026-12-19).
 
@@ -272,8 +273,12 @@ its own database; only its platform records move.
    in `metadata.outlet_id`. Still open: the outlet on usage rows (usage ingestion has to accept an
    outlet first), so T sees per-outlet use.
 3. notifications-api: outlet scope on provider settings, outlet brand in the email layout, merge
-   handler. **Planned 2026-12-24.** auth also needs a public outlet brand lookup for it (Task 1 of
-   that plan).
+   handler. **Built 2026-12-24.** No new auth endpoint was needed: auth's public outlet list already
+   carries `effective_brand`, which the shared cache (v0.5.12, `GetOutletBranding`) reads. Settings
+   carry `outlet_id` (empty for the tenant's own) in the same unique index; a message names its outlet
+   in `metadata.outlet_id` or `outlet_code`; the sender rule for an `own` outlet is the one in the
+   update below. The merge handler moves S's sender settings as settings of O, S's opt-outs, users and
+   devices, and with history its broadcasts, delivery log and WhatsApp inbox.
 4. marketflow-api: per-outlet WhatsApp number for `own` outlets, contacts merge handler.
 5. treasury-api: merge handler (journals tagged O, S's API key re-pointed).
 6. the-nook: outlet setting and the outlet on every platform call.
