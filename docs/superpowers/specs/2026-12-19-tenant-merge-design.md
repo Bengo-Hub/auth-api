@@ -336,3 +336,15 @@ as they do today, under The Nook's own name and brand. WhatsApp has no platform 
 "not configured" until The Nook's number is set on its outlet. Nothing ever goes out through Urban
 Loft's SMTP, sender id or number for The Nook. An `inherit` outlet (a branch) reads outlet, then
 tenant, then platform. Plan: notifications-api `docs/superpowers/plans/2026-12-24-tenant-merge-notifications.md`.
+
+## Update 2026-12-26: The Nook was merged
+
+Merge b8d036a1 moved `the-nook` into `urban-loft` as outlet THE-NOOK (the outlet kept its id). Every step finished
+within about two minutes. A fresh database backup was taken first. What the run taught:
+
+- An app built for S breaks at the merge unless it is ready. The Nook's panel accepted only members of its own
+  tenant, and naming T alone would have let every member of T in, customers included. An app of an outlet must
+  check the outlet: T's admins, and managers whose `outlet_ids` hold it. Prepare and deploy that before the run,
+  and switch its settings right after.
+- An occasion broadcast T also has stays on S. A scheduled one there reaches nobody, because S's contacts moved.
+- S's STANDARD support agreement ends with its subscription, so its yearly fee stops.
