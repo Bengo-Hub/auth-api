@@ -335,6 +335,9 @@ r.Use(authMiddleware.RequireAuth)
 - Tenant lookup for notification preferences
 - `GET /api/v1/s2s/tenants/reach?purpose=broadcast` (platform greetings and notices) and
   `GET /api/v1/s2s/{tenant}/billing-contact` (bills over WhatsApp), both on the internal key
+- The reach answer also names the people who run each business (`people`, owners first). A business
+  that is one person (a Forever Business Owner) signs its messages with that name, and MarketFlow
+  matches it when a customer types who they want to talk to (28 Dec 2026).
 
 **Who a business's messages go to (23 Dec 2026).** Both endpoints rank the tenant's members with
 `businessAdminRank`: the owner first (an `owner` role, or a tenant `superuser` who is not platform

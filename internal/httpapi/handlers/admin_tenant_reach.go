@@ -37,6 +37,8 @@ type reachEntry struct {
 	Slug         string         `json:"slug"`
 	BusinessName string         `json:"business_name"`
 	Name         string         `json:"name,omitempty"`
+	// People are the full names of who runs the business, owners first (purpose=broadcast).
+	People       []string       `json:"people,omitempty"`
 	Country      string         `json:"country"`
 	Timezone     string         `json:"timezone"`
 	Emails       []reachAddress `json:"emails"`
@@ -244,6 +246,36 @@ func pickBroadcastContacts(admins []reachPerson, t *ent.Tenant, hq *ent.Outlet, 
 	return emails, phones
 }
 
+// peopleNames lists who runs a business by full name, owners first, each once.
+func peopleNames(admins []reachPerson) []string {
+	ordered := append([]reachPerson(nil), admins...)
+	sort.SliceStable(ordered, func(i, j int) bool { return ordered[i].owner && !ordered[j].owner })
+	seen := map[string]bool{}
+	var out []string
+	for _, a := range ordered {
+		n := tidyName(a.fullName)
+		if k := strings.ToLower(n); n != "" && !seen[k] {
+			seen[k] = true
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// tidyName cleans a typed name for display: single spaces, and a word typed twice in a row
+// ("LUNYOLO Lunyolo") kept once, as last typed.
+func tidyName(s string) string {
+	var out []string
+	for _, w := range strings.Fields(s) {
+		if n := len(out); n > 0 && strings.EqualFold(out[n-1], w) {
+			out[n-1] = w
+			continue
+		}
+		out = append(out, w)
+	}
+	return strings.Join(out, " ")
+}
+
 func csvParam(r *http.Request, k string) []string {
 	var out []string
 	for _, v := range strings.Split(r.URL.Query().Get(k), ",") {
@@ -391,7 +423,7 @@ func (h *AdminHandler) reachTenants(w http.ResponseWriter, r *http.Request, afte
 
 	out := make([]reachEntry, 0, len(tenants))
 	for _, t := range tenants {
-		e := reachEntry{Key: t.ID.String(), TenantID: t.ID.String(), Slug: t.Slug, BusinessName: t.Name}
+		e := reachEntry{Key: t.ID.String(), TenantID: t.ID.String(), Slug: t.Slug, BusinessName: t.Name, People: peopleNames(admins[t.ID])}
 		if t.Country != nil {
 			e.Country = *t.Country
 		}

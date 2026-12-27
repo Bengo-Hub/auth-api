@@ -140,3 +140,15 @@ func TestUnprovenPhones(t *testing.T) {
 		}
 	}
 }
+
+func TestPeopleNamesListsOwnersFirstAndTidy(t *testing.T) {
+	got := peopleNames([]reachPerson{
+		{fullName: "Mary  Admin "},
+		{fullName: "Akinyi OTIENO Otieno", owner: true},
+		{fullName: "mary admin"},
+		{fullName: ""},
+	})
+	if len(got) != 2 || got[0] != "Akinyi Otieno" || got[1] != "Mary Admin" {
+		t.Fatalf("got %q", got)
+	}
+}
