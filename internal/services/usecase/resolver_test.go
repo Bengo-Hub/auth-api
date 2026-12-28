@@ -5,8 +5,9 @@ import (
 	"testing"
 )
 
-// The trial plan each signup value got from auth.defaultTrialPlan before it moved here.
-func TestTrialPlanMatchesTheFormerSwitch(t *testing.T) {
+// The trial plan of each use case and alias. A use case without one gives "", never a plan that
+// does not exist.
+func TestTrialPlan(t *testing.T) {
 	want := map[string]string{
 		"isp": "ISP_BILLING_STARTER", "hotspot": "ISP_BILLING_STARTER", "pppoe": "ISP_BILLING_STARTER",
 		"library":     "LIBRARY_STARTER",
@@ -18,8 +19,8 @@ func TestTrialPlanMatchesTheFormerSwitch(t *testing.T) {
 		"hardware": "POWERSUITE_DUKA_BASIC", "agrovet": "POWERSUITE_DUKA_BASIC",
 		"pharmacy": "AFYA_CHEMIST", "chemist": "AFYA_CHEMIST",
 		// 2026-11-11: a Forever Business Owner trials on MarketFlow's free tier.
-		"fbo": "MARKETFLOW_STARTER",
-		"logistics": "STARTER", "property": "STARTER", "gift_registry": "STARTER", "unknown": "STARTER", "": "STARTER",
+		"fbo":       "MARKETFLOW_STARTER",
+		"logistics": "", "property": "", "gift_registry": "", "unknown": "", "": "",
 	}
 	for in, plan := range want {
 		if got := TrialPlan(in); got != plan {

@@ -36,7 +36,6 @@ import (
 	"github.com/bengobox/auth-api/internal/services/access"
 	"github.com/bengobox/auth-api/internal/services/integrations"
 	"github.com/bengobox/auth-api/internal/services/sessionlimit"
-	"github.com/bengobox/auth-api/internal/services/usecase"
 	"github.com/bengobox/auth-api/internal/token"
 	"github.com/google/uuid"
 	"github.com/pquerna/otp/totp"
@@ -419,23 +418,6 @@ func (s *Service) GetTenant(ctx context.Context, id uuid.UUID) (*ent.Tenant, err
 	return s.entClient.Tenant.Get(ctx, id)
 }
 
-// defaultTrialPlan picks the trial plan code for a newly-created tenant. An
-// explicit selection always wins. ISP/hotspot/PPPoE tenants are all routed to the
-// single ISP_BILLING_STARTER plan (KES 500 base + 3% of hotspot revenue above
-// KES 10k + KES 35 per active PPPoE subscriber/mo, no feature limits) so subscription
-// gating grants the isp_billing features their dashboard requires. The former
-// ISP_HOTSPOT_STARTER / ISP_PPPOE_STARTER split was consolidated and retired in
-// subscriptions-api (cmd/seed/plans_isp_billing.go); returning those dead codes here
-// made ISP trial provisioning silently fall through to the generic STARTER. Everyone
-// else gets STARTER.
-func defaultTrialPlan(useCase string, metadata map[string]any, selected string) string {
-	if selected != "" {
-		return selected
-	}
-	// Each use case's trial plan lives in the one catalogue (usecase.Catalogue TrialPlan).
-	return usecase.TrialPlan(useCase)
-}
-
 // EmailExists reports whether a user already exists with the given email.
 // Used by the pre-signup email-verification flow to short-circuit fake/duplicate
 // signups and tell the caller to sign in instead.
@@ -793,40 +775,9 @@ func (s *Service) Register(ctx context.Context, in RegisterInput) (*AuthResult, 
 				return nil, fmt.Errorf("create tenant: %w", err)
 			}
 		}
-		// Publish tenant.created event for downstream service sync.
-		// Auto-assign a trial plan. ISP/hotspot tenants must land on an isp-billing
-		// plan (not the generic STARTER) or subscription gating blocks their dashboard.
-		plan := defaultTrialPlan(primaryUseCase, meta, in.SelectedPlan)
-
-		if s.subscriptionCl != nil {
-			sub, err := s.subscriptionCl.CreateTrialSubscription(ctx, tenantEntity.ID, plan, tenantEntity.Slug, tenantEntity.Name, referralCode)
-			if err != nil {
-				s.logger.Warn("failed to provision trial subscription",
-					zap.String("tenant_id", tenantEntity.ID.String()),
-					zap.String("plan", plan),
-					zap.Error(err),
-				)
-				// Tried again at approval and by the sweep (trial.go).
-				MarkTrialPending(ctx, s.entClient, tenantEntity, plan)
-				tenantEntity, _ = s.entClient.Tenant.Get(ctx, tenantEntity.ID)
-			} else {
-				// Update tenant with denormalized subscription data
-				_, err = s.entClient.Tenant.UpdateOne(tenantEntity).
-					SetSubscriptionID(sub.ID.String()).
-					SetSubscriptionPlan(sub.PlanCode).
-					SetSubscriptionStatus(sub.Status).
-					SetNillableSubscriptionExpiresAt(sub.TrialEndsAt).
-					Save(ctx)
-				if err != nil {
-					s.logger.Warn("failed to update tenant with subscription info",
-						zap.String("tenant_id", tenantEntity.ID.String()),
-						zap.Error(err),
-					)
-				}
-				// Refresh entity to ensure event has full data
-				tenantEntity, _ = s.entClient.Tenant.Get(ctx, tenantEntity.ID)
-			}
-		}
+		// The trial comes before the created event, so the event carries the plan. A failed call is
+		// tried again at approval and by the sweep (trial.go).
+		tenantEntity = StartTrial(ctx, s.entClient, s.subscriptionCl, s.logger, tenantEntity, in.SelectedPlan)
 
 		s.publishEvent(ctx, tenantEntity.ID, "auth.tenant", tenantEntity.ID, "created", map[string]any{
 			"tenant_id":         tenantEntity.ID.String(),

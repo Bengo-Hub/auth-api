@@ -59,6 +59,7 @@ func jitter(d time.Duration) time.Duration {
 }
 
 // TrialPlanFor is the plan a tenant's trial starts on: the one sign-up chose, else its use case's.
+// Empty means the use case has no trial plan, so the platform owner picks one.
 func TrialPlanFor(t *ent.Tenant) string {
 	if p, _ := t.Metadata[MetaTrialPending].(string); strings.TrimSpace(p) != "" {
 		return strings.TrimSpace(p)
@@ -70,28 +71,45 @@ func TrialPlanFor(t *ent.Tenant) string {
 	return usecase.TrialPlan(uc)
 }
 
-// MarkTrialPending records the plan a failed sign-up trial was for.
-func MarkTrialPending(ctx context.Context, db *ent.Client, t *ent.Tenant, plan string) {
-	meta := map[string]any{}
-	for k, v := range t.Metadata {
-		meta[k] = v
+// StartTrial gives a new organisation its trial, on the chosen plan or else its use case's, and
+// returns the tenant as stored afterwards. Sign-up and both admin create paths use it, so a failed
+// call is always kept for the sweep.
+func StartTrial(ctx context.Context, db *ent.Client, sc *subscription.Client, logger *zap.Logger, t *ent.Tenant, plan string) *ent.Tenant {
+	if plan = strings.TrimSpace(plan); plan == "" {
+		plan = TrialPlanFor(t)
 	}
-	meta[MetaTrialPending] = plan
-	_ = db.Tenant.UpdateOneID(t.ID).SetMetadata(meta).Exec(ctx)
+	ensureTrial(ctx, db, sc, logger, t, plan)
+	if fresh, err := db.Tenant.Get(ctx, t.ID); err == nil {
+		return fresh
+	}
+	return t
 }
 
 // EnsureTrial gives a tenant with no subscription its trial. It does nothing for a tenant that has
 // one, and reports whether the tenant has a plan afterwards. A failure is logged and kept for the
 // sweep.
 func EnsureTrial(ctx context.Context, db *ent.Client, sc *subscription.Client, logger *zap.Logger, t *ent.Tenant) bool {
-	if sc == nil || t == nil {
+	if t == nil {
+		return false
+	}
+	return ensureTrial(ctx, db, sc, logger, t, TrialPlanFor(t))
+}
+
+func ensureTrial(ctx context.Context, db *ent.Client, sc *subscription.Client, logger *zap.Logger, t *ent.Tenant, plan string) bool {
+	if sc == nil {
 		return false
 	}
 	if t.SubscriptionID != nil && *t.SubscriptionID != "" {
 		return true
 	}
-	plan := TrialPlanFor(t)
-	sub, err := sc.CreateTrialSubscription(ctx, t.ID, plan, t.Slug, t.Name, "")
+	if plan == "" {
+		logger.Warn("no trial plan for this use case, the platform owner has to assign one",
+			zap.String("tenant_id", t.ID.String()), zap.Stringp("use_case", t.UseCase))
+		return false
+	}
+	// The inviting tenant's code, kept on the tenant at sign-up, so a retry still credits them.
+	referredByCode, _ := t.Metadata[MetaReferredByCode].(string)
+	sub, err := sc.CreateTrialSubscription(ctx, t.ID, plan, t.Slug, t.Name, referredByCode)
 	if err != nil {
 		// One made earlier, whose id never reached this row, counts as a plan.
 		if strings.Contains(err.Error(), "already has a subscription") {

@@ -431,32 +431,7 @@ func (h *AdminHandler) CreateTenant(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Provision live trial subscription from subscription-api.
-	plan := req.SubscriptionPlan
-	if plan == "" && h.subClient != nil {
-		// Pull default STARTER plan from subscription-api if none specified
-		p, err := h.subClient.GetPlanByCode(r.Context(), "STARTER")
-		if err != nil {
-			h.logger.Warn("failed to fetch default STARTER plan", zap.Error(err))
-		} else if p != nil {
-			plan = p.PlanCode
-		}
-	}
-
-	if plan != "" && h.subClient != nil {
-		sub, err := h.subClient.CreateTrialSubscription(r.Context(), t.ID, plan, t.Slug, t.Name, "")
-		if err != nil {
-			h.logger.Warn("failed to provision trial subscription", zap.String("tenant_id", t.ID.String()), zap.Error(err))
-		} else {
-			// Update tenant with live subscription data
-			t, _ = h.ent.Tenant.UpdateOne(t).
-				SetSubscriptionID(sub.ID.String()).
-				SetSubscriptionPlan(sub.PlanCode).
-				SetSubscriptionStatus(sub.Status).
-				SetNillableSubscriptionExpiresAt(sub.TrialEndsAt).
-				Save(r.Context())
-		}
-	}
+	t = auth.StartTrial(r.Context(), h.ent, h.subClient, h.logger, t, req.SubscriptionPlan)
 
 	// Publish tenant.created event
 	claims, _ := authmiddleware.ClaimsFromContext(r.Context())
@@ -608,31 +583,7 @@ func (h *AdminHandler) CreateTenantPublic(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	// Provision live trial subscription from subscription-api.
-	plan := req.SubscriptionPlan
-	if plan == "" && h.subClient != nil {
-		// Pull default STARTER plan from subscription-api if none specified
-		p, err := h.subClient.GetPlanByCode(r.Context(), "STARTER")
-		if err != nil {
-			h.logger.Warn("failed to fetch default STARTER plan", zap.Error(err))
-		} else if p != nil {
-			plan = p.PlanCode
-		}
-	}
-
-	if plan != "" && h.subClient != nil {
-		sub, err := h.subClient.CreateTrialSubscription(r.Context(), t.ID, plan, t.Slug, t.Name, "")
-		if err != nil {
-			h.logger.Warn("failed to provision trial subscription", zap.String("tenant_id", t.ID.String()), zap.Error(err))
-		} else {
-			t, _ = h.ent.Tenant.UpdateOne(t).
-				SetSubscriptionID(sub.ID.String()).
-				SetSubscriptionPlan(sub.PlanCode).
-				SetSubscriptionStatus(sub.Status).
-				SetNillableSubscriptionExpiresAt(sub.TrialEndsAt).
-				Save(r.Context())
-		}
-	}
+	t = auth.StartTrial(r.Context(), h.ent, h.subClient, h.logger, t, req.SubscriptionPlan)
 
 	// Publish tenant.created event
 	useCase := ""

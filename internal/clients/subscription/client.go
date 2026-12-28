@@ -51,20 +51,6 @@ type TenantSubscription struct {
 	SupportFeeDueAt  *time.Time `json:"support_fee_due_at,omitempty"`
 }
 
-// SubscriptionPlan represents a plan from subscription-service.
-type SubscriptionPlan struct {
-	ID           uuid.UUID      `json:"id"`
-	PlanCode     string         `json:"plan_code"`
-	Name         string         `json:"name"`
-	Description  string         `json:"description"`
-	BillingCycle string         `json:"billing_cycle"`
-	BasePrice    float64        `json:"base_price"`
-	Currency     string         `json:"currency"`
-	IsActive     bool           `json:"is_active"`
-	IsPublic     bool           `json:"is_public"`
-	TierLimits   map[string]any `json:"tier_limits"`
-}
-
 // Client communicates with subscription-service using circuit breaker pattern.
 type Client struct {
 	baseURL       string
@@ -242,36 +228,4 @@ func (c *Client) CreateTrialSubscription(ctx context.Context, tenantID uuid.UUID
 	}
 
 	return &sub, nil
-}
-
-// GetPlanByCode fetches a subscription plan details by its unique code.
-func (c *Client) GetPlanByCode(ctx context.Context, code string) (*SubscriptionPlan, error) {
-	path := fmt.Sprintf("/api/v1/plans/code/%s", code)
-
-	headers := make(map[string]string)
-	if key := c.resolveKey(ctx); key != "" {
-		headers["X-API-Key"] = key
-	}
-
-	resp, err := c.serviceClient.Get(ctx, path, headers)
-	if err != nil {
-		return nil, fmt.Errorf("http request: %w", err)
-	}
-
-	if resp.StatusCode == http.StatusNotFound {
-		return nil, fmt.Errorf("plan not found: %s", code)
-	}
-
-	if !resp.IsSuccess() {
-		return nil, fmt.Errorf("unexpected status %d", resp.StatusCode)
-	}
-
-	var wrapper struct {
-		Plan *SubscriptionPlan `json:"plan"`
-	}
-	if err := resp.DecodeJSON(&wrapper); err != nil {
-		return nil, fmt.Errorf("decode response: %w", err)
-	}
-
-	return wrapper.Plan, nil
 }

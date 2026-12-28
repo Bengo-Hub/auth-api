@@ -31,9 +31,8 @@ const marketplaceHardCap = 1000
 // every product family (ORDERING_, TREASURY_, INVENTORY_, MARKETFLOW_, PROJECTS_,
 // TRULOAD_, LOGISTICS_, LIBRARY_, ISP_BILLING_, ERP_) follows a "<PRODUCT>_<TIER>"
 // naming convention with a shared tier vocabulary, and the PowerSuite family
-// (POWERSUITE_HOSP_/DUKA_/DAWA_) follows "<FAMILY>_<VERTICAL>_<TIER>". auth-api's own
-// trial default (internal/services/auth/service.go defaultTrialPlan) also emits bare
-// "STARTER". Rather than hardcode every full plan code combination (10+ product
+// (POWERSUITE_HOSP_/DUKA_/DAWA_) follows "<FAMILY>_<VERTICAL>_<TIER>". Rather than
+// hardcode every full plan code combination (10+ product
 // families × tiers), rank by the shared trailing tier keyword, which is stable
 // across all of them.
 var planTierRank = map[string]int{

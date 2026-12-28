@@ -30,7 +30,8 @@ type Definition struct {
 	// Apps are the OAuth clients whose /{slug}/auth/callback a tenant with this use case gets.
 	// An app listed under no use case is a platform app every tenant uses (auth-ui, treasury-ui).
 	Apps []string
-	// TrialPlan is the subscriptions-api plan a self-signup trial starts on; empty means STARTER.
+	// TrialPlan is the subscriptions-api plan a trial starts on when nobody chose one; empty means
+	// the platform owner assigns the plan.
 	TrialPlan string
 	Features  []string
 	// Nomenclature: catalog, item and category labels.
@@ -118,8 +119,8 @@ var Catalogue = []Definition{
 	// app (marketflow-ui) is a platform app.
 	{Code: "library", DisplayName: "Library", Apps: []string{"library-ui"}, TrialPlan: "LIBRARY_STARTER",
 		Features: []string{"basic_operations"}, Catalog: "Catalog", Item: "Title", Category: "Collection"},
-	// fbo trials on MarketFlow's free tier (2026-11-11): the old "STARTER" fallback names no plan,
-	// so a new Forever Business Owner got no subscription and MarketFlow refused every request.
+	// fbo trials on MarketFlow's free tier (2026-11-11): without a plan MarketFlow refuses every
+	// request.
 	{Code: "fbo", DisplayName: "Forever Business Owner", TrialPlan: "MARKETFLOW_STARTER",
 		Features: []string{"basic_operations"}, Catalog: "Catalog", Item: "Item", Category: "Category"},
 }
@@ -174,12 +175,14 @@ func ApplicableServices(useCase string) []string {
 	return []string{}
 }
 
-// TrialPlan returns the plan a self-signup trial for this use case starts on.
+// TrialPlan returns the plan a trial for this use case starts on, or "" when it has none. There is
+// no generic plan to fall back on: "STARTER" named one that does not exist, so those tenants got no
+// subscription and no retry.
 func TrialPlan(useCase string) string {
-	if d := Lookup(useCase); d != nil && d.TrialPlan != "" {
+	if d := Lookup(useCase); d != nil {
 		return d.TrialPlan
 	}
-	return "STARTER"
+	return ""
 }
 
 // IsValidUseCase reports whether useCase is a known, supported outlet use case.
