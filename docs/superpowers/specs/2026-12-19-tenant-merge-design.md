@@ -299,6 +299,12 @@ its own database; only its platform records move.
    S's rows in any tenant table the step does not know, a closed T period covering an S entry, or
    projects and cost centres on S's ledger block the step with the counts. S's API key needs nothing
    in treasury: the account move re-points S's apps, and treasury's 60 second key cache follows.
+   **Found on the first booking after the merge (28 December 2026):** S's PayHero row became O's own,
+   but it borrows T's key and holds none itself, so treasury passed over it and took the guest's
+   KES 25,500 on T's paybill. The rule since then: a payment of O is collected on O's own account or
+   refused, never on T's. S's bank account for the shared till had stayed behind, so moved channels
+   and payments are now pointed at T's record of the same account. A KES 10 live payment on O, checked
+   down to the account it landed in, belongs in the check list after every merge.
 6. the-nook: outlet setting and the outlet on every platform call. **Auth part built 2026-12-24:**
    the account move binds each of S's Apps to O (App `metadata.outlet_id`, only where unset), and
    key validation and client_credentials tokens return `outlet_id`. A service can therefore scope an
