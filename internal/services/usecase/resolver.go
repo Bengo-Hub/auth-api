@@ -86,15 +86,15 @@ var Catalogue = []Definition{
 		Features: []string{"dispatch_management", "rider_tracking", "route_optimization", "delivery_tasks"},
 		Catalog:  "Services", Item: "Delivery Task", Category: "Zone"},
 	{Code: "commercial_weighing", DisplayName: "Commercial Weighing", Outlet: true, Aliases: []string{"weighbridge", "weighing"},
-		Services: []string{"truload"}, Apps: []string{"truload-ui"},
+		Services: []string{"truload"}, Apps: []string{"truload-ui"}, TrialPlan: "TRULOAD_STARTER",
 		Features: []string{"weighbridge_operations", "commercial_transactions", "weight_certificates", "fleet_throughput"},
 		Catalog:  "Transactions", Item: "Weighing Session", Category: "Commodity"},
 	{Code: "axle_load_enforcement", DisplayName: "Axle Load Enforcement", Outlet: true,
-		Services: []string{"truload"}, Apps: []string{"truload-ui"},
+		Services: []string{"truload"}, Apps: []string{"truload-ui"}, TrialPlan: "TRULOAD_STARTER",
 		Features: []string{"overload_detection", "enforcement_cases", "prosecution", "vehicle_inspection"},
 		Catalog:  "Cases", Item: "Weighing", Category: "Offence Type"},
 	{Code: "manufacturing", DisplayName: "Manufacturing", Outlet: true,
-		Services: []string{"inventory-api"}, Apps: []string{"inventory-ui"},
+		Services: []string{"inventory-api"}, Apps: []string{"inventory-ui"}, TrialPlan: "POWERSUITE_DUKA_BASIC",
 		Features: []string{"bill_of_materials", "production_batches", "raw_material_consumption", "quality_control"},
 		Catalog:  "Bill of Materials", Item: "Product", Category: "Product Line"},
 	// ISP and hotspot providers onboard onto isp-billing. The signup form folds both into
@@ -107,7 +107,7 @@ var Catalogue = []Definition{
 		Features: ispFeatures, Catalog: "Packages", Item: "Plan", Category: "Service Type"},
 	// Maskani property platform: each estate or building is an outlet of the property tenant.
 	{Code: "property", DisplayName: "Property Management", Outlet: true, Aliases: []string{"estate", "real_estate"},
-		Services: []string{"maskani-api"}, Apps: []string{"maskani-ui"},
+		Services: []string{"maskani-api"}, Apps: []string{"maskani-ui"}, TrialPlan: "MASKANI_LITE",
 		Features: []string{"unit_register", "service_charge_billing", "unit_sales", "visitor_management", "work_orders"},
 		Catalog:  "Charges", Item: "Unit", Category: "Block"},
 	// Hadia gift registry: registry owners and their guests on hadiafrica.com.

@@ -19,8 +19,10 @@ func TestTrialPlan(t *testing.T) {
 		"hardware": "POWERSUITE_DUKA_BASIC", "agrovet": "POWERSUITE_DUKA_BASIC",
 		"pharmacy": "AFYA_CHEMIST", "chemist": "AFYA_CHEMIST",
 		// 2026-11-11: a Forever Business Owner trials on MarketFlow's free tier.
-		"fbo":       "MARKETFLOW_STARTER",
-		"logistics": "", "property": "", "gift_registry": "", "unknown": "", "": "",
+		"fbo":      "MARKETFLOW_STARTER",
+		"property": "MASKANI_LITE", "estate": "MASKANI_LITE", "manufacturing": "POWERSUITE_DUKA_BASIC",
+		"commercial_weighing": "TRULOAD_STARTER", "weighbridge": "TRULOAD_STARTER", "axle_load_enforcement": "TRULOAD_STARTER",
+		"hospital": "", "logistics": "", "gift_registry": "", "unknown": "", "": "",
 	}
 	for in, plan := range want {
 		if got := TrialPlan(in); got != plan {
