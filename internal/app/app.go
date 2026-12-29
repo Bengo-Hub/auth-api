@@ -39,6 +39,7 @@ import (
 	"github.com/bengobox/auth-api/internal/services/auth"
 	"github.com/bengobox/auth-api/internal/services/domains"
 	"github.com/bengobox/auth-api/internal/services/integrations"
+	"github.com/bengobox/auth-api/internal/services/members"
 	"github.com/bengobox/auth-api/internal/services/mfa"
 	"github.com/bengobox/auth-api/internal/services/oidc"
 	"github.com/bengobox/auth-api/internal/services/usecase"
@@ -624,6 +625,15 @@ func New(ctx context.Context, cfg *config.Config, logger *zap.Logger) (*App, err
 		if err := mergeResultSub.Start(natsConn); err != nil {
 			logger.Warn("failed to start tenant-merge subscriber", zap.Error(err))
 			mergeResultSub = nil
+		}
+	}
+
+	// HR exits: a person who left a company in the ERP loses their login there, and gets it back
+	// when they are taken back.
+	if natsConn != nil {
+		employment := platformevents.NewEmploymentSubscriber(members.NewEmployment(entClient, logger), logger)
+		if err := employment.Start(natsConn); err != nil {
+			logger.Warn("failed to start employment subscriber", zap.Error(err))
 		}
 	}
 

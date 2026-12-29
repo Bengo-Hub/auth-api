@@ -134,6 +134,19 @@ under their own tenant, and the accounts reset link carries `tenant` for brandin
 **Events Consumed** (for tenant merges): `<service>.tenant.merge.completed` and
 `<service>.tenant.merge.failed`, queue `auth-tenant-merge`.
 
+**Events consumed from HR** (2026-12-30): `erp.employee.upserted`, durable `auth-erp-employment`
+(`internal/platform/events/employment_subscriber.go`). I act only on an event with
+`exit_changed: true`, so a changed name or staff number does nothing here.
+
+| What HR recorded | What happens to the login |
+| --- | --- |
+| The person left | The membership of that company becomes `exited`, their sessions there end, and they cannot sign in to it again. An account that belongs to this company alone becomes `inactive` and `auth.user.deactivated` goes out with reason `left_company`, so every service closes its own copy |
+| The person left, but also works or shops elsewhere | Only this company is closed to them |
+| The person is the company's only active admin | Nothing changes and I log a warning, because closing it would lock the whole company out |
+| The person was taken back | The membership is active again and `auth.user.updated` goes out with status `active` |
+
+A membership an admin suspended by hand is never reopened by HR.
+
 ### 4. REST API Pattern
 
 **Use Case**: Direct user/tenant lookup, admin operations

@@ -4,16 +4,14 @@ import (
 	"context"
 	"net/http"
 
-	"entgo.io/ent/dialect/sql"
-	"entgo.io/ent/dialect/sql/sqljson"
 	"github.com/google/uuid"
 	"go.uber.org/zap"
 
 	"github.com/bengobox/auth-api/internal/ent"
 	entoutlet "github.com/bengobox/auth-api/internal/ent/outlet"
-	"github.com/bengobox/auth-api/internal/ent/tenantmembership"
 	authmiddleware "github.com/bengobox/auth-api/internal/httpapi/middleware"
 	"github.com/bengobox/auth-api/internal/memberkind"
+	"github.com/bengobox/auth-api/internal/services/members"
 )
 
 // maxAdminsLimit is the plan limit on a tenant's admins (seeded on every PowerSuite tier).
@@ -99,19 +97,7 @@ func isPlatformActor(r *http.Request) bool {
 
 // countActiveTenantAdmins counts the tenant's active admins, leaving out exclude.
 func (h *AdminHandler) countActiveTenantAdmins(ctx context.Context, tenantID, exclude uuid.UUID) (int, error) {
-	return h.ent.TenantMembership.Query().
-		Where(
-			tenantmembership.TenantID(tenantID),
-			tenantmembership.StatusEQ("active"),
-			tenantmembership.UserIDNEQ(exclude),
-			func(s *sql.Selector) {
-				s.Where(sql.Or(
-					sqljson.ValueContains(tenantmembership.FieldRoles, "admin"),
-					sqljson.ValueContains(tenantmembership.FieldRoles, "superuser"),
-					sqljson.ValueContains(tenantmembership.FieldRoles, "superusers"),
-				))
-			},
-		).Count(ctx)
+	return members.ActiveAdmins(ctx, h.ent, tenantID, exclude)
 }
 
 // checkAdminLimit refuses a new admin beyond the plan's max_admins, read from the caller's token.

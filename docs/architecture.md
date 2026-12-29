@@ -143,6 +143,9 @@ The outlet event payload has one builder, `internal/platform/outletevent`. See i
 - User-tenant memberships with global roles
 - Permission-based RBAC enforcement
 - Which services keep each member (see Member services below)
+- HR decides whether a person still works for a company: an exit recorded in erp-api closes their
+  login there, and taking them back opens it again (`internal/services/members/employment.go`,
+  2026-12-30; the rules are in integrations.md under "Webhook Pattern")
 
 ### Member outlets
 
