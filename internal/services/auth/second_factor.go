@@ -16,6 +16,7 @@ import (
 	"github.com/bengobox/auth-api/internal/ent/mfatotpsecret"
 	"github.com/bengobox/auth-api/internal/ent/tenantmembership"
 	"github.com/bengobox/auth-api/internal/ent/user"
+	"github.com/bengobox/auth-api/internal/ent/userphone"
 	"github.com/bengobox/auth-api/internal/oauth/state"
 )
 
@@ -277,16 +278,16 @@ func (s *Service) SendSecondFactorCode(ctx context.Context, ch *SecondFactorChal
 	if !ok || m.Method == MFAMethodTOTP {
 		return ErrMFAMethodUnavailable
 	}
-	s.sendSecurityCode(ctx, ch.User, ch.Tenant, m.Method, m.target, otp, ttl)
+	s.sendSecurityCode(ctx, ch.User, ch.Tenant, m.Method, m.target, s.proofTarget(ctx, ch.User, MFAMethodEmail), otp, ttl)
 	return nil
 }
 
 // sendSecurityCode publishes the code on the existing otp.requested event: by email through the
-// auth/otp_verification template, by WhatsApp through auth/otp. Platform sender, as for sign-in.
-func (s *Service) sendSecurityCode(ctx context.Context, u *ent.User, t *ent.Tenant, channel, dest, otp string, ttl time.Duration) {
+// auth/otp_verification template, by WhatsApp through auth/otp. codeEmail as in sendWhatsAppCode.
+func (s *Service) sendSecurityCode(ctx context.Context, u *ent.User, t *ent.Tenant, channel, dest, codeEmail, otp string, ttl time.Duration) {
 	switch channel {
 	case MFAMethodPhone:
-		s.SendPhoneOTP(ctx, &PhoneLoginTarget{User: u, Tenant: t, Phone: dest}, otp, ttl, PhoneOTPChannelWhatsApp)
+		s.sendWhatsAppCode(ctx, &PhoneLoginTarget{User: u, Tenant: t, Phone: dest}, otp, ttl, codeEmail)
 	case MFAMethodEmail:
 		s.SendOTPEmail(ctx, t.ID, u.ID, dest, otp)
 	}
@@ -337,7 +338,9 @@ func (s *Service) updateProfile(ctx context.Context, userID uuid.UUID, change fu
 // self-signup (Hadia): the phone becomes the recovery phone, and the default method when the
 // account has chosen none and has no authenticator. It covers the phone given at sign-up, the
 // phone a staff member put on an owner's account, and accounts from before this change (their
-// next phone sign-in), so no migration is needed. Best effort: a failure only logs.
+// next phone sign-in), so no migration is needed. A phone that is not verified on the account
+// changes nothing: sign-in and recovery codes must never go to a number nobody proved. Best effort: a
+// failure only logs.
 func (s *Service) applyPhoneSecurityDefaults(ctx context.Context, u *ent.User, t *ent.Tenant, phone string) {
 	if u == nil || phone == "" {
 		return
@@ -354,6 +357,10 @@ func (s *Service) applyPhoneSecurityDefaults(ctx context.Context, u *ent.User, t
 		}
 	}
 	if !setPhone && !setDefault {
+		return
+	}
+	if proven, err := s.entClient.UserPhone.Query().
+		Where(userphone.UserID(u.ID), userphone.PhoneEQ(phone), userphone.IsVerifiedEQ(true)).Exist(ctx); err != nil || !proven {
 		return
 	}
 	updated, err := s.updateProfile(ctx, u.ID, func(p map[string]any) {
@@ -434,7 +441,7 @@ func (s *Service) SendRecoveryCode(ctx context.Context, target *RecoveryTarget, 
 	if pick == MFAMethodEmail {
 		dest = target.Email
 	}
-	s.sendSecurityCode(ctx, target.User, target.Tenant, pick, dest, otp, ttl)
+	s.sendSecurityCode(ctx, target.User, target.Tenant, pick, dest, s.proofTarget(ctx, target.User, MFAMethodEmail), otp, ttl)
 	return pick
 }
 
@@ -560,7 +567,7 @@ func (s *Service) SendSecurityProofCode(ctx context.Context, userID, tenantID uu
 	if err != nil {
 		return err
 	}
-	s.sendSecurityCode(ctx, u, t, method, dest, otp, ttl)
+	s.sendSecurityCode(ctx, u, t, method, dest, s.proofTarget(ctx, u, MFAMethodEmail), otp, ttl)
 	return nil
 }
 
@@ -577,7 +584,7 @@ func (s *Service) SendSecurityContactCode(ctx context.Context, userID, tenantID 
 	if err != nil {
 		return err
 	}
-	s.sendSecurityCode(ctx, u, t, kind, dest, otp, ttl)
+	s.sendSecurityCode(ctx, u, t, kind, dest, "", otp, ttl)
 	return nil
 }
 

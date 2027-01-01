@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math/rand"
@@ -122,6 +123,63 @@ func TestPasswordSignInSecondStepByEmail(t *testing.T) {
 	}
 	if c := w.claims(t, res); strings.Join(c.AMR, ",") != "pwd,otp,mfa" {
 		t.Fatalf("amr %v", c.AMR)
+	}
+}
+
+// A WhatsApp code names the email it may go to when the tenant has no WhatsApp number or credits
+// (owner, 1 January 2027), except when the code proves that the person holds the phone.
+func TestWhatsAppCodeNamesItsEmail(t *testing.T) {
+	w := newMFATestWorld(t)
+	ctx := context.Background()
+	const phone = "+254711222334"
+	u, _ := w.member(t, w.plain, []string{"member"}, false)
+	u, err := w.client.User.UpdateOne(u).SetEmail(uuid.NewString()[:8] + "@mail.test").Save(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signIn := u.Email
+	u = setSecurityProfile(t, w, u, "", "me@example.org", phone)
+	target := &PhoneLoginTarget{User: u, Tenant: w.plain, Phone: phone}
+
+	for _, c := range []struct {
+		name, channel, codeEmail, loginEmail string
+		send                                 func()
+	}{
+		{"sign-in, WhatsApp asked for", "whatsapp", signIn, "", func() { w.s.SendPhoneOTP(ctx, target, "123456", time.Minute, PhoneOTPChannelWhatsApp) }},
+		{"sign-in, email first", "email", "", signIn, func() { w.s.SendPhoneOTP(ctx, target, "123456", time.Minute, "") }},
+		{"recovery", "whatsapp", "me@example.org", "", func() {
+			w.s.SendRecoveryCode(ctx, &RecoveryTarget{User: u, Tenant: w.plain, Phone: phone}, MFAMethodPhone, "123456", time.Minute)
+		}},
+		{"adding a phone", "whatsapp", "", "", func() { w.s.SendAccountPhoneOTP(ctx, u, w.plain, phone, "123456", time.Minute) }},
+		{"a new recovery phone", "whatsapp", "", "", func() {
+			if err := w.s.SendSecurityContactCode(ctx, u.ID, w.plain.ID, MFAMethodPhone, phone, "123456", time.Minute); err != nil {
+				t.Error(err)
+			}
+		}},
+	} {
+		if _, err := w.client.OutboxEvent.Delete().Where(outboxevent.AggregateID(u.ID)).Exec(ctx); err != nil {
+			t.Fatal(err)
+		}
+		c.send()
+		ev, err := w.client.OutboxEvent.Query().Where(outboxevent.AggregateID(u.ID), outboxevent.EventType("otp.requested")).Only(ctx)
+		if err != nil {
+			t.Errorf("%s: %v", c.name, err)
+			continue
+		}
+		var body struct {
+			Payload struct {
+				Phone      string `json:"phone"`
+				Channel    string `json:"channel"`
+				CodeEmail  string `json:"code_email"`
+				LoginEmail string `json:"login_email"`
+			} `json:"payload"`
+		}
+		if err := json.Unmarshal(ev.Payload, &body); err != nil {
+			t.Fatal(err)
+		}
+		if p := body.Payload; p.Phone != phone || p.Channel != c.channel || p.CodeEmail != c.codeEmail || p.LoginEmail != c.loginEmail {
+			t.Errorf("%s: %+v, want channel %s, code_email %q, login_email %q", c.name, p, c.channel, c.codeEmail, c.loginEmail)
+		}
 	}
 }
 
@@ -263,6 +321,40 @@ func TestPhoneSignInSetsSecurityDefaults(t *testing.T) {
 	other, _ = w.client.User.Get(ctx, other.ID)
 	if profileStr(other.Profile, ProfileRecoveryPhone) != "" {
 		t.Fatal("a tenant without phone self-signup set a recovery phone")
+	}
+}
+
+// A code that may have been read in the account's mailbox does not prove the phone: the number can be
+// a stranger's. Without an email only WhatsApp carries the code, so the phone is proven.
+func TestPhoneSignInProvesThePhoneOnlyOnWhatsApp(t *testing.T) {
+	w := newMFATestWorld(t)
+	ctx := context.Background()
+	for _, c := range []struct {
+		name, email string
+		proven      bool
+	}{
+		{"the code may have gone by email", uuid.NewString()[:8] + "@mail.test", false},
+		{"only WhatsApp carries the code", "254700000000@phone.local", true},
+	} {
+		tn, u, _, phone := phoneSecurityMember(t, w, false)
+		w.client.User.UpdateOne(u).SetEmail(c.email).ExecX(ctx)
+		w.client.UserPhone.Update().Where(userphone.PhoneEQ(phone)).SetIsVerified(false).ClearVerifiedAt().ExecX(ctx)
+		target, err := w.s.FindPhoneLoginTarget(ctx, tn.Slug, phone)
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if got := signInEmail(target.User) == ""; got != c.proven {
+			t.Fatalf("%s: %q", c.name, target.User.Email)
+		}
+		if _, err := w.s.LoginWithPhoneOTP(ctx, target, "", "", ""); err != nil {
+			t.Fatalf("%s: the sign-in itself must work: %v", c.name, err)
+		}
+		if up := w.client.UserPhone.Query().Where(userphone.PhoneEQ(phone)).OnlyX(ctx); up.IsVerified != c.proven {
+			t.Errorf("%s: verified = %v", c.name, up.IsVerified)
+		}
+		if prefs := securityPreferences(w.client.User.GetX(ctx, u.ID)); (prefs.RecoveryPhone == phone) != c.proven {
+			t.Errorf("%s: recovery phone %q", c.name, prefs.RecoveryPhone)
+		}
 	}
 }
 

@@ -132,7 +132,7 @@ func (s *Service) PhoneHeldByAnother(ctx context.Context, userID uuid.UUID, phon
 // SendAccountPhoneOTP sends a code to a number the signed-in person wants to add, always by
 // WhatsApp: the point is to prove they hold this phone, so an email would prove nothing.
 func (s *Service) SendAccountPhoneOTP(ctx context.Context, user *ent.User, tenant *ent.Tenant, phone, otp string, ttl time.Duration) {
-	s.SendPhoneOTP(ctx, &PhoneLoginTarget{User: user, Tenant: tenant, Phone: phone}, otp, ttl, PhoneOTPChannelWhatsApp)
+	s.sendWhatsAppCode(ctx, &PhoneLoginTarget{User: user, Tenant: tenant, Phone: phone}, otp, ttl, "")
 }
 
 // VerifyAndSetUserPhone records a number the user has just proven, called only after the code

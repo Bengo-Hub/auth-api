@@ -99,15 +99,44 @@ func maskPhone(p string) string {
 // PhoneOTPChannelWhatsApp asks for the code on WhatsApp even when the member has an email.
 const PhoneOTPChannelWhatsApp = "whatsapp"
 
-// SendPhoneOTP publishes the code for notifications-api to deliver (the same otp.requested event as
-// the email code, with purpose phone_login). Email comes first when the member has a real address,
-// since it needs no approved WhatsApp template; WhatsApp carries it when there is no email or the
-// member asks for it. Platform sender, so a tenant's own messaging plan never blocks a sign-in.
+// SendPhoneOTP publishes a sign-in code for notifications-api to deliver (the same otp.requested
+// event as the email code, with purpose phone_login). Email comes first when the member has a real
+// address, since it needs no approved WhatsApp template; WhatsApp carries it when there is no email or
+// the member asks for it. WhatsApp needs the tenant's own number and credits; without them the code
+// goes to the same email (owner, 1 January 2027).
 func (s *Service) SendPhoneOTP(ctx context.Context, target *PhoneLoginTarget, otp string, ttl time.Duration, channel string) {
 	if target.User == nil {
 		s.sendSignupPhoneOTP(ctx, target, otp, ttl)
 		return
 	}
+	email := signInEmail(target.User)
+	if channel != PhoneOTPChannelWhatsApp && email != "" {
+		s.publishPhoneCode(ctx, target, otp, ttl, map[string]any{"login_email": email, "channel": "email"})
+		return
+	}
+	s.sendWhatsAppCode(ctx, target, otp, ttl, email)
+}
+
+// signInEmail is the real address a phone sign-in code may go to, "" when only WhatsApp carries it.
+func signInEmail(u *ent.User) string {
+	email := strings.TrimSpace(u.Email)
+	if isPlaceholderEmail(email) {
+		return ""
+	}
+	return email
+}
+
+// sendWhatsAppCode sends the code on WhatsApp. codeEmail is where it goes when WhatsApp cannot carry
+// it; leave it empty for a code that proves the person holds this phone, which an email would not.
+func (s *Service) sendWhatsAppCode(ctx context.Context, target *PhoneLoginTarget, otp string, ttl time.Duration, codeEmail string) {
+	extra := map[string]any{"channel": PhoneOTPChannelWhatsApp}
+	if codeEmail != "" {
+		extra["code_email"] = codeEmail
+	}
+	s.publishPhoneCode(ctx, target, otp, ttl, extra)
+}
+
+func (s *Service) publishPhoneCode(ctx context.Context, target *PhoneLoginTarget, otp string, ttl time.Duration, extra map[string]any) {
 	payload := map[string]any{
 		"user_id":     target.User.ID.String(),
 		"tenant_id":   target.Tenant.ID.String(),
@@ -116,10 +145,9 @@ func (s *Service) SendPhoneOTP(ctx context.Context, target *PhoneLoginTarget, ot
 		"ttl_minutes": int(ttl.Minutes()),
 		"brand_name":  target.Tenant.Name,
 		"purpose":     "phone_login",
-		"channel":     PhoneOTPChannelWhatsApp,
 	}
-	if email := strings.TrimSpace(target.User.Email); channel != PhoneOTPChannelWhatsApp && email != "" && !isPlaceholderEmail(email) {
-		payload["login_email"], payload["channel"] = email, "email"
+	for k, v := range extra {
+		payload[k] = v
 	}
 	s.publishEvent(ctx, target.Tenant.ID, "auth.user", target.User.ID, "otp.requested", payload)
 }
@@ -140,9 +168,12 @@ func (s *Service) sendSignupPhoneOTP(ctx context.Context, target *PhoneLoginTarg
 	})
 }
 
-// LoginWithPhoneOTP issues a session after the handler has verified the code. The phone is
-// marked verified, since the member has just proven they hold it. A signup target first becomes
-// a member (and, when needed, an account), so its token carries the new membership's services.
+// LoginWithPhoneOTP issues a session after the handler has verified the code. A phone whose code
+// can only have gone on WhatsApp is marked verified. An account with an email may have read the code
+// there, which proves the account and not the phone: anyone can attach any number to their own
+// account, and a typing mistake can be a stranger's. Such a phone is proven in Account instead. A
+// signup target first becomes a member (and, when needed, an account), so its token carries the new
+// membership's services.
 // The phone code counts as the second factor (amr otp + mfa): an account with an authenticator
 // app is not asked for it again, and the MFA policy, refresh and OIDC treat the session as
 // two-factor (owner decision, 2026-12-03).
@@ -152,13 +183,14 @@ func (s *Service) LoginWithPhoneOTP(ctx context.Context, target *PhoneLoginTarge
 			return nil, err
 		}
 	}
-	now := time.Now()
-	_ = s.entClient.UserPhone.Update().
-		Where(userphone.PhoneEQ(target.Phone), userphone.UserIDEQ(target.User.ID), userphone.IsVerifiedEQ(false)).
-		SetIsVerified(true).SetVerifiedAt(now).Exec(ctx)
+	if signInEmail(target.User) == "" {
+		_ = s.entClient.UserPhone.Update().
+			Where(userphone.PhoneEQ(target.Phone), userphone.UserIDEQ(target.User.ID), userphone.IsVerifiedEQ(false)).
+			SetIsVerified(true).SetVerifiedAt(time.Now()).Exec(ctx)
+	}
 	// In a phone self-signup tenant (Hadia) the proven phone becomes the recovery phone and the
-	// default second-factor method when none is set: at sign-up, for a phone staff put on an
-	// owner's account, and for older accounts on their next sign-in.
+	// default second-factor method when none is set: at sign-up, for a phone staff put on the
+	// account of an owner without an email, and for older accounts on their next sign-in.
 	s.applyPhoneSecurityDefaults(ctx, target.User, target.Tenant, target.Phone)
 	return s.issueSession(ctx, issueSessionInput{
 		User:      target.User,

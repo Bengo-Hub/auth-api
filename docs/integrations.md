@@ -462,7 +462,10 @@ number when none of these exists (see notifications-api `docs/occasions.md`).
     active member of that tenant, so the endpoint cannot create accounts or reveal which numbers
     exist. The answer never says which channel was used, for the same reason.
   - `POST /api/v1/auth/phone/otp/verify` `{tenant_slug, phone, code, client_id}` returns the
-    standard token pair and marks the phone verified. The phone code counts as the second factor
+    standard token pair. It marks the phone verified only when the account has no real email, because
+    the code may otherwise have been read in the mailbox, which proves the account and not the phone
+    (1 January 2027; before that an emailed code verified any number on the account). An owner with an
+    email proves the phone in Account. The phone code counts as the second factor
     (2026-12-03), so an account with an authenticator app is not asked for it.
   - Codes use the email code engine: SHA-256 hash in Redis, 5 minute expiry, 5 attempts per
     code, 5 sends per phone per 10 minutes, plus the sensitive IP limit on the routes.
@@ -471,8 +474,19 @@ number when none of these exists (see notifications-api `docs/occasions.md`).
     placeholder) and the request did not ask for `channel: "whatsapp"`, the event also carries
     `login_email` and `channel: "email"`, and notifications-api sends the `auth/otp_verification`
     email. Otherwise `channel` is `"whatsapp"` and it sends the `auth_otp` AUTHENTICATION template
-    (copy-code button) from the platform number. The portal offers "Send it on WhatsApp instead"
+    (copy-code button) from the tenant's own number. The portal offers "Send it on WhatsApp instead"
     on the code screen, which re-requests with `channel: "whatsapp"`.
+  - No WhatsApp number or credits (owner, 1 January 2027): a WhatsApp code needs the tenant's own
+    connected number and "Login and verification codes" credits. Without them notifications-api sends
+    the same code to `code_email`, and without that field it sends nothing and tells the tenant's
+    admin, at most once a day. `code_email` is the sign-in email for a phone sign-in, and the
+    recovery email (else the verified sign-in email) for a second step, a recovery code and a
+    security proof. It is never set for a code that proves a new phone (sign-up, adding a number, a
+    new recovery phone), because an email proves nothing about the phone.
+  - Email is the weaker channel: NIST SP 800-63B-4 (26 August 2025) does not accept it for
+    out-of-band authentication. Email codes were already the first choice for a phone sign-in, so the
+    fallback lowers nothing for these accounts; passkeys and authenticator apps stay the stronger
+    options.
   - A phone receives a code only after the estate has invited that party (maskani
     `POST /parties/{id}/invite` creates the member and its phone). An uninvited number gets the
     same `{sent: true}` and no message, which looks like a delivery failure when testing.
@@ -532,9 +546,10 @@ number when none of these exists (see notifications-api `docs/occasions.md`).
   phone, a member without one and a wrong code all get the same 401 `invalid_totp`, and 5 wrong
   codes per phone in 10 minutes answer 429.
 - Recovery phone and default method (2026-12-03): a phone sign-in in a phone self-signup tenant
-  makes the phone the account's `recovery_phone` and, when the account chose no default and has no
+  makes a verified phone the account's `recovery_phone` and, when the account chose no default and has no
   authenticator, its `mfa_default_method` (`phone`). This covers the sign-up phone, the phone staff
-  put on an owner's registry account (verified at the owner's first phone sign-in), and older
+  put on an owner's registry account (verified at the first phone sign-in of an owner without an
+  email, in Account for the others), and older
   accounts on their next sign-in. Owners change these in the accounts app, Profile, Security tab;
   hadia-ui links there.
 - Owner routes in hadia-api also need the tenant's plan to carry the `hadia` service tag

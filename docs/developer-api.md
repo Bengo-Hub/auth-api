@@ -168,6 +168,10 @@ default; with none picked the default is the authenticator, then the phone, then
 second step is owed when the account has an authenticator, or when it picked `email` or `phone` as
 its default (and that contact is verified).
 
+A WhatsApp code needs the organisation's own WhatsApp number and credits. Without them the same code
+goes to the account's verified email, so tell people to check their email when nothing arrives on
+WhatsApp. The API never says which channel carried it.
+
 A pending challenge also offers `backup_code` (listed last, never a default) while the account has
 an authenticator and unused backup codes, so a lost phone is not a lockout. A backup code works
 once; the verify call takes it as `{challenge, method: "backup_code", code}` and the session `amr`
