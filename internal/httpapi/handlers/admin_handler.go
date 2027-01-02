@@ -61,6 +61,8 @@ type AdminHandler struct {
 	// setPassword issues an invite's one-time set-password link (auth.Service); nil leaves the
 	// welcome email with the sign-in link only.
 	setPassword SetPasswordLinker
+	// appAccess makes the first-password link of S2SMemberAppAccess (member_app_access.go).
+	appAccess   AppAccessLinker
 	tenantCache *redis.Client
 	// tenantBackups builds tenant backups from every service's export (tenant_backup.go).
 	tenantBackups *tenantbackup.Service
@@ -2990,6 +2992,8 @@ func (h *AdminHandler) S2SListTenantUsers(w http.ResponseWriter, r *http.Request
 		// Kind is staff, customer or system; AccountType is system or person (memberkind).
 		Kind        string `json:"kind"`
 		AccountType string `json:"account_type"`
+		// Claimed says that the person signed in with a password of their own (accountClaimed).
+		Claimed bool `json:"claimed"`
 	}
 	// ?service=pos lists only the members that service should keep (access rules); a member
 	// whose services are unknown is kept, so a lookup failure never hides anyone.
@@ -3023,7 +3027,7 @@ func (h *AdminHandler) S2SListTenantUsers(w http.ResponseWriter, r *http.Request
 			entry.Status = m.Status
 		}
 		if u, ok := userMap[m.UserID]; ok {
-			entry.Email = u.Email
+			entry.Email, entry.Claimed = u.Email, accountClaimed(u)
 			if u.Profile != nil {
 				if v, ok := u.Profile["name"].(string); ok && v != "" {
 					entry.Name = v

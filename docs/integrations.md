@@ -92,6 +92,16 @@ customer-facing app's `self_signup_role` applies.
 their own onboarding email (Digitika student and parent accounts); notifications-api then skips
 `auth/welcome`.
 
+`POST /api/v1/s2s/tenants/{tenant_id}/members/{user_id}/app-access` with `{service, return_to, email?}` opens an
+app to a member next to the apps they have, and answers `{user_id, email, claimed, set_password_url, expires_at}`
+(2027-01-02). The app writes to the person itself, in its own words; erp-api does this for staff self-service. An
+account is *claimed* once its person signed in with a password of their own. Only an unclaimed account gets a
+link: once, 72 hours, on the accounts site, going on to `return_to` (a page on one of our apps), and a new link
+ends the earlier one. An administrator never gets one this way. `email` corrects the address of an unclaimed
+account that is in no other company (`409 email_taken`, `409 shared_account`). A member who is invited or
+suspended answers 409. The caller must show the link to nobody but the person. The member list (`GET
+/api/v1/s2s/{tenant}/users`) says for each member whether the account is `claimed`.
+
 `POST /api/v1/s2s/tenants/{tenant_id}/members/{user_id}/portal-password` reissues the temporary
 password of a student or parent account, so an owning service can resend credentials that never
 reached the person. It returns `{user_id, temp_password}` once. It only works while the person is

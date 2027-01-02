@@ -220,6 +220,8 @@ type AuthHandlers struct {
 	S2STenantBillingContact http.HandlerFunc
 	// S2STenantTaxIdentity answers the registered name and tax PIN a service prints on papers.
 	S2STenantTaxIdentity http.HandlerFunc
+	// S2SMemberAppAccess opens an app to a member and answers how they get in (erp-api: staff self-service).
+	S2SMemberAppAccess http.HandlerFunc
 	// S2SSetGoogleReview fills the tenant's Google review link from a connected Business Profile.
 	S2SSetGoogleReview http.HandlerFunc
 	// S2STenantsReach pages through tenants (or one tenant's staff) with ordered contacts for
@@ -998,6 +1000,11 @@ func NewRouter(deps RouterDeps) http.Handler {
 			// injected platform claims; {tenant_id} must be the tenant UUID.
 			if deps.AuthHandlers.AddTenantMember != nil {
 				r.Post("/api/v1/s2s/tenants/{tenant_id}/members", s2sPlatformClaims(deps.AuthHandlers.AddTenantMember))
+			}
+			// S2S app access: opens an app to a member, with a first-password link for an account nobody
+			// has used yet. Never a link for a claimed or an administrator's account.
+			if deps.AuthHandlers.S2SMemberAppAccess != nil {
+				r.Post("/api/v1/s2s/tenants/{tenant_id}/members/{user_id}/app-access", s2sPlatformClaims(deps.AuthHandlers.S2SMemberAppAccess))
 			}
 			// S2S member list: the JWT-admin list (paged, with kind and account_type per member and
 			// the ?kind=staff|customer|system|all filter), for services that page through members.

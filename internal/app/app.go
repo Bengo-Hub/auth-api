@@ -215,6 +215,7 @@ func New(ctx context.Context, cfg *config.Config, logger *zap.Logger) (*App, err
 
 	adminHandler := handlers.NewAdminHandler(entClient, tokenSvc, integrationSvc, subClient, hasher, cfg.App.AuthUIURL, logger).
 		WithSetPasswordLinks(authService).
+		WithAppAccessLinks(authService).
 		WithBusinessInvites(authService, parseAppURLs(cfg.App.BusinessInviteAppURLs))
 	adminHandler.SetTenantCache(redisClient)
 	adminHandler.SetAccessResolver(accessResolver)
@@ -527,6 +528,7 @@ func New(ctx context.Context, cfg *config.Config, logger *zap.Logger) (*App, err
 			AdminUpdateIntegrationStatus:       adminHandler.UpdateIntegrationStatus,
 			// Tenant member management
 			AddTenantMember:               adminHandler.AddTenantMember,
+			S2SMemberAppAccess:            adminHandler.S2SMemberAppAccess,
 			MyInvitations:                 adminHandler.MyInvitations,
 			AcceptInvitation:              adminHandler.AcceptInvitation,
 			DeclineInvitation:             adminHandler.DeclineInvitation,

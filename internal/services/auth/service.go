@@ -1369,6 +1369,9 @@ func (s *Service) RequestPasswordReset(ctx context.Context, in PasswordResetRequ
 // SetPasswordLinkTTL is how long an invite's set-password link works (owner, 10 November 2026).
 const SetPasswordLinkTTL = 72 * time.Hour
 
+// accountsResetPage is where a password is chosen when the tenant has no app of its own for it.
+const accountsResetPage = "https://accounts.codevertexafrica.com/reset-password"
+
 // IssueSetPasswordLink makes a one-time "set your password" link for a newly created account, for
 // its welcome email: the same token and page as a password reset, valid SetPasswordLinkTTL, and no
 // reset email of its own (the welcome carries it). No password ever travels by email.
@@ -1405,6 +1408,37 @@ func (s *Service) IssueSetPasswordLink(ctx context.Context, userID uuid.UUID, te
 // developerTenantUseCase marks a developer / API partner tenant (created on integration request
 // approval).
 const developerTenantUseCase = "developer_external"
+
+// IssueAppAccessLink makes the one-time link with which a person who never signed in chooses a password at
+// the accounts site and goes on to returnTo, a page of the app they were given. An earlier link of theirs
+// stops working. The caller sends the link to the person; nobody else may see it.
+func (s *Service) IssueAppAccessLink(ctx context.Context, userID uuid.UUID, tenantSlug, returnTo string) (string, error) {
+	userEntity, err := s.entClient.User.Get(ctx, userID)
+	if err != nil {
+		return "", fmt.Errorf("get user: %w", err)
+	}
+	tenantEntity, err := s.passwordResetTenant(ctx, userEntity, tenantSlug)
+	if err != nil {
+		return "", err
+	}
+	tokenPlain, tokenHash, err := generatePasswordResetToken()
+	if err != nil {
+		return "", err
+	}
+	if err := s.entClient.PasswordResetToken.Update().
+		Where(passwordresettoken.HasUserWith(user.ID(userEntity.ID)), passwordresettoken.UsedAtIsNil()).
+		SetUsedAt(time.Now()).Exec(ctx); err != nil {
+		return "", fmt.Errorf("end earlier links: %w", err)
+	}
+	if err := s.entClient.PasswordResetToken.Create().SetUserID(userEntity.ID).SetTokenHash(tokenHash).
+		SetExpiresAt(time.Now().Add(SetPasswordLinkTTL)).Exec(ctx); err != nil {
+		return "", fmt.Errorf("create app access token: %w", err)
+	}
+	s.auditor.Record(ctx, audit.Entry{TenantID: &tenantEntity.ID, UserID: &userEntity.ID, Action: "auth.password_set_link.issued",
+		Resource: "user", ResourceID: userEntity.ID.String()})
+	q := url.Values{"token": {tokenPlain}, "tenant": {tenantEntity.Slug}, "email": {userEntity.Email}, "return_to": {returnTo}}
+	return accountsResetPage + "?" + q.Encode(), nil
+}
 
 // forDeveloperTenant adds for=developer to an accounts reset link of a developer tenant, so the
 // reset page sends the person to the developer sign-in instead of the business one. Links to a
@@ -2570,7 +2604,7 @@ func (s *Service) ChangePassword(ctx context.Context, in ChangePasswordInput) er
 // buildResetLink constructs the password-reset URL for a tenant.
 // Resolution order: service_urls[serviceID] → app_url → SSO accounts fallback.
 func buildResetLink(metadata map[string]any, slug, serviceID, email, token string) string {
-	const fallback = "https://accounts.codevertexafrica.com/reset-password"
+	const fallback = accountsResetPage
 	appURL := ""
 	if metadata != nil {
 		// Prefer per-service URL when a serviceID is known.
