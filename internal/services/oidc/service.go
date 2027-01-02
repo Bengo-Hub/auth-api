@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/bengobox/auth-api/internal/config"
@@ -27,6 +28,10 @@ type Service struct {
 	entClient *ent.Client
 	tokenSvc  *token.Service
 	cfg       *config.Config
+
+	hostsMu sync.Mutex // guards the registered apps' hosts (app_hosts.go)
+	hosts   []string
+	hostsAt time.Time
 }
 
 // New constructs an OIDC service.

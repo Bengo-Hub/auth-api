@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"database/sql"
@@ -302,7 +303,10 @@ func New(ctx context.Context, cfg *config.Config, logger *zap.Logger) (*App, err
 	domainSvc.SetAddLimits(cfg.Domains.MaxPerTenant, DomainAddLimiter(redisClient, cfg.Redis.Namespace, cfg.Domains.AddsPerDay))
 	domainHandler := handlers.NewDomainHandler(domainSvc, adminHandler.CanManageTenant, logger)
 	authService.SetExtraTrustedHosts(domainSvc.ActiveHosts)
-	authHandler.SetExtraLogoutHosts(domainSvc.ActiveHosts)
+	// A sign-out may return to any app registered for sign-in and to tenants' own domains.
+	authHandler.SetExtraLogoutHosts(func(ctx context.Context) []string {
+		return slices.Concat(domainSvc.ActiveHosts(ctx), oidcService.AppHosts(ctx))
+	})
 	authHandler.SetMembershipServices(handlers.NewMembershipServices(MemberServiceTags(subClient), redisClient, cfg.Redis.Namespace))
 	if domainSvc.Enabled() {
 		go func() {

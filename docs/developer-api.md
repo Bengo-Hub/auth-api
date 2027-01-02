@@ -16,6 +16,10 @@ Local: `http://localhost:4101` (configurable via `AUTH_HTTP_PORT`)
 - Refresh: `POST /api/v1/auth/refresh`
 - Me: `GET /api/v1/auth/me` (requires `Authorization: Bearer <access_token>`)
 - Logout: `POST /api/v1/auth/logout` (invalidates JTI and marks session revoked)
+- Return after a sign-out: the browser may be sent back to the host of any app registered for
+  sign-in (from its redirect addresses, read again every five minutes), to a company's own active
+  domain and to the hosts in `AUTH_SECURITY_LOGOUT_REDIRECT_HOSTS`. Any other address ends on the
+  sign-in site.
 
 Tokens:
 - Access token: JWT (RS256, has `kid`, `sub`, `sid`, `scope`, `email`, subscription claims)
