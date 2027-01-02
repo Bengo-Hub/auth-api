@@ -54,7 +54,7 @@ func (h *AdminHandler) WithAppAccessLinks(l AppAccessLinker) *AdminHandler {
 // own. An account a till or an admin made, with a password nobody received, is not claimed.
 func accountClaimed(u *ent.User) bool {
 	temporary, _ := u.Profile["must_change_password"].(bool)
-	return u.LastLoginAt != nil && !temporary
+	return !u.LastLoginAt.IsZero() && !temporary
 }
 
 // S2SMemberAppAccess opens an app to a member and says how they get in, so the app can write to them. It is
