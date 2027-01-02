@@ -218,6 +218,8 @@ type AuthHandlers struct {
 	S2SListTenantUsers http.HandlerFunc
 	// S2STenantBillingContact answers which phone a tenant's billing messages go to.
 	S2STenantBillingContact http.HandlerFunc
+	// S2STenantTaxIdentity answers the registered name and tax PIN a service prints on papers.
+	S2STenantTaxIdentity http.HandlerFunc
 	// S2SSetGoogleReview fills the tenant's Google review link from a connected Business Profile.
 	S2SSetGoogleReview http.HandlerFunc
 	// S2STenantsReach pages through tenants (or one tenant's staff) with ordered contacts for
@@ -925,6 +927,10 @@ func NewRouter(deps RouterDeps) http.Handler {
 			// sends subscription invoices and payment reminders there over WhatsApp.
 			if deps.AuthHandlers.S2STenantBillingContact != nil {
 				r.Get("/api/v1/s2s/{tenant}/billing-contact", deps.AuthHandlers.S2STenantBillingContact)
+			}
+			// S2S tax PIN of a business (the public lookups leave it out): erp-api prints it on P9 cards.
+			if deps.AuthHandlers.S2STenantTaxIdentity != nil {
+				r.Get("/api/v1/s2s/{tenant}/tax-identity", deps.AuthHandlers.S2STenantTaxIdentity)
 			}
 			// S2S Google review link from a connected Business Profile (ordering-backend); a link a
 			// person pasted is never replaced.
